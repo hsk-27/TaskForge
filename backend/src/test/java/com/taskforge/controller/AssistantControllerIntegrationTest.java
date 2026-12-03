@@ -60,7 +60,9 @@ class AssistantControllerIntegrationTest {
                 .andExpect(jsonPath("$.persona", is("SRE")))
                 .andExpect(jsonPath("$.reply", containsString("Producer-Consumer Architecture")))
                 .andExpect(jsonPath("$.reply", containsString("JobQueue.java")))
-                .andExpect(jsonPath("$.systemSnapshot.activeWorkers", notNullValue()));
+                .andExpect(jsonPath("$.systemSnapshot.activeWorkers", notNullValue()))
+                .andExpect(jsonPath("$.systemSnapshot.successRatePercent", notNullValue()))
+                .andExpect(jsonPath("$.systemSnapshot.throughputPerMinute", notNullValue()));
     }
 
     @Test

@@ -9,7 +9,6 @@ import {
   PlayCircle,
   Plus,
   RefreshCw,
-  RotateCcw,
   ShieldCheck,
   Zap,
 } from 'lucide-react';
@@ -22,7 +21,6 @@ interface DashboardViewProps {
   onOpenCreateModal: () => void;
   onOpenBatchModal: () => void;
   onBatchSubmit?: (batch: any) => Promise<void>;
-  onClearData?: () => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
@@ -33,7 +31,6 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   onOpenCreateModal,
   onOpenBatchModal,
   onBatchSubmit,
-  onClearData,
 }) => {
   const [dispatching, setDispatching] = useState<string | null>(null);
 
@@ -133,6 +130,16 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           >
             <GitCommit className="w-3.5 h-3.5 text-sky-400" />
             <span>{dispatching === 'PIPELINE_5' ? 'Dispatching...' : 'ETL Pipeline (5)'}</span>
+          </button>
+
+          <button
+            disabled={dispatching !== null}
+            onClick={() => handleQuickDispatch('FAULT_8')}
+            className="flex items-center gap-1.5 px-3 py-1.5 bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/[0.08] hover:border-white/[0.15] text-xs font-medium rounded-md transition-all shadow-sm disabled:opacity-50"
+            title="Dispatch 8 self-healing tasks that fail attempts 1 & 2 and recover on attempt 3"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 text-purple-400" />
+            <span>{dispatching === 'FAULT_8' ? 'Dispatching...' : 'Self-Heal (8)'}</span>
           </button>
 
           <button

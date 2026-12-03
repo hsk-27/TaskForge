@@ -164,6 +164,7 @@ class JobControllerIntegrationTest {
                 .andExpect(jsonPath("$.exportedAt").isNotEmpty())
                 .andExpect(jsonPath("$.system.availableProcessors").isNumber())
                 .andExpect(jsonPath("$.engine.isRunning").value(true))
+                .andExpect(jsonPath("$.engine.connectedSseClients").isNumber())
                 .andExpect(jsonPath("$.statusCounts").isMap())
                 .andExpect(jsonPath("$.jobs").isArray());
     }

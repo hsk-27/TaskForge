@@ -12,6 +12,7 @@ import com.taskforge.dto.response.JobEventResponse;
 import com.taskforge.dto.response.JobResponse;
 import com.taskforge.engine.ExecutionEngine;
 import com.taskforge.event.JobEventPublisher;
+import com.taskforge.event.SseEventBroadcaster;
 import com.taskforge.exception.InvalidStateTransitionException;
 import com.taskforge.exception.JobNotFoundException;
 import com.taskforge.exception.QueueFullException;
@@ -42,19 +43,22 @@ public class JobService {
     private final JobEventRepository eventRepository;
     private final ExecutionEngine executionEngine;
     private final JobEventPublisher eventPublisher;
+    private final SseEventBroadcaster sseBroadcaster;
 
     public JobService(
             JobRepository jobRepository,
             JobAttemptRepository attemptRepository,
             JobEventRepository eventRepository,
             ExecutionEngine executionEngine,
-            JobEventPublisher eventPublisher
+            JobEventPublisher eventPublisher,
+            SseEventBroadcaster sseBroadcaster
     ) {
         this.jobRepository = jobRepository;
         this.attemptRepository = attemptRepository;
         this.eventRepository = eventRepository;
         this.executionEngine = executionEngine;
         this.eventPublisher = eventPublisher;
+        this.sseBroadcaster = sseBroadcaster;
     }
 
     @Transactional
@@ -396,7 +400,8 @@ public class JobService {
                 "isPaused", executionEngine.isPaused(),
                 "queueSize", executionEngine.getQueue().size(),
                 "queueCapacity", executionEngine.getQueue().getCapacity(),
-                "activeWorkers", executionEngine.getActiveWorkerCount()
+                "activeWorkers", executionEngine.getActiveWorkerCount(),
+                "connectedSseClients", sseBroadcaster.getConnectedClientsCount()
         ));
         report.put("statusCounts", Map.of(
                 "total", jobRepository.count(),

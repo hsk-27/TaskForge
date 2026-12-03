@@ -38,8 +38,6 @@ public interface JobRepository extends JpaRepository<Job, String> {
 
     List<Job> findByStatusOrderByPriorityDescCreatedAtAsc(JobStatus status, Pageable pageable);
 
-    List<Job> findByStatusAndScheduledExecutionAtBefore(JobStatus status, Instant cutoff);
-
     @Query("SELECT j FROM Job j WHERE j.status = 'RETRY_WAIT' AND (j.scheduledExecutionAt IS NULL OR j.scheduledExecutionAt <= :cutoff)")
     List<Job> findReadyRetries(@Param("cutoff") Instant cutoff);
 

@@ -1,18 +1,5 @@
 import React, { useState } from 'react';
-import {
-  AlertOctagon,
-  AlertTriangle,
-  CheckCircle2,
-  Cpu,
-  FlaskConical,
-  Layers,
-  Pause,
-  Play,
-  RotateCcw,
-  ShieldCheck,
-  Sliders,
-  Zap,
-} from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { EngineStatus } from '../../types';
 import { api } from '../../api/client';
 
@@ -170,7 +157,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
             disabled={scenarioRunning}
             onClick={() =>
               runScenario(
-                { count: 30, prefix: 'flaky-api', failureRate: 0.5, simulatedDurationMs: 80, maxAttempts: 3 },
+                { count: 30, prefix: 'flaky-api', jobType: 'FAILURE_DEMO', failureRate: 0.5, simulatedDurationMs: 80, maxAttempts: 3 },
                 'Transient Faults 50%'
               )
             }

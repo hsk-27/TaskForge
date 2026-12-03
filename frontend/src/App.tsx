@@ -60,13 +60,15 @@ export const App: React.FC = () => {
   const refreshJobs = useCallback(async () => {
     setJobsLoading(true);
     try {
-      const res = await api.getJobs({
-        status: statusFilter,
-        jobType: typeFilter,
-        search: searchQuery,
-        page: currentPage,
-        size: 15,
-      });
+      const res = (statusFilter === 'FAILED' && !typeFilter && !searchQuery)
+        ? await api.getDlq(currentPage, 15)
+        : await api.getJobs({
+            status: statusFilter,
+            jobType: typeFilter,
+            search: searchQuery,
+            page: currentPage,
+            size: 15,
+          });
       setJobsData(res);
     } catch (err) {
       console.error('Failed to load jobs list:', err);
@@ -133,7 +135,7 @@ export const App: React.FC = () => {
         // Schedule throttled HTTP refetch
         scheduleThrottledRefresh();
       },
-      (err) => {
+      () => {
         setSseConnected(false);
       },
       () => {
@@ -298,7 +300,6 @@ export const App: React.FC = () => {
                 onOpenCreateModal={() => setIsCreateOpen(true)}
                 onOpenBatchModal={() => setIsBatchOpen(true)}
                 onBatchSubmit={handleBatchSubmit}
-                onClearData={handleClearData}
               />
             )}
 

@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BarChart3, Clock, Cpu, Play, Zap } from 'lucide-react';
+import { Play } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api } from '../../api/client';
 

@@ -1,14 +1,10 @@
 import React from 'react';
 import {
-  Activity,
   BarChart3,
   Cpu,
   FlaskConical,
-  GitFork,
-  Layers,
   LayoutDashboard,
   ListOrdered,
-  Server,
   ShieldCheck,
 } from 'lucide-react';
 

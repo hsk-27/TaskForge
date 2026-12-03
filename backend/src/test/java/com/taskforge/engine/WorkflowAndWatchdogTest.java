@@ -6,6 +6,7 @@ import com.taskforge.domain.JobStatus;
 import com.taskforge.domain.JobType;
 import com.taskforge.dto.response.WorkerInfoResponse;
 import com.taskforge.event.JobEventPublisher;
+import com.taskforge.exception.EngineShuttingDownException;
 import com.taskforge.handler.ComputeJobHandler;
 import com.taskforge.handler.JobExecutionResult;
 import com.taskforge.handler.JobHandlerRegistry;
@@ -21,7 +22,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -197,5 +197,17 @@ class WorkflowAndWatchdogTest {
         assertEquals(JobStatus.FAILED, grandchild.getStatus());
         org.mockito.Mockito.verify(jobRepository).save(child);
         org.mockito.Mockito.verify(jobRepository).save(grandchild);
+    }
+
+    @Test
+    @DisplayName("ExecutionEngine throws EngineShuttingDownException when enqueueing while stopped")
+    void testEnqueueWhileStoppedThrowsEngineShuttingDown() {
+        EngineProperties properties = new EngineProperties();
+        RetryPolicy retryPolicy = new RetryPolicy();
+        ExecutionEngine engine = new ExecutionEngine(
+                properties, jobRepository, attemptRepository, handlerRegistry, eventPublisher, retryPolicy, transactionManager
+        );
+
+        assertThrows(EngineShuttingDownException.class, () -> engine.enqueue("job-offline"));
     }
 }

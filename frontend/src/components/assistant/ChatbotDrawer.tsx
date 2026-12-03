@@ -1,13 +1,10 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  AlertCircle,
   Ban,
-  Bot,
   Check,
   Code2,
   Copy,
   FileCheck,
-  Layers,
   Play,
   RotateCcw,
   Send,
@@ -355,18 +352,35 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                 {/* Remediation Action Pills */}
                 {m.actions && m.actions.length > 0 && (
                   <div className="mt-3 pt-2.5 border-t border-white/[0.08] flex flex-wrap gap-1.5">
-                    {m.actions.map((act) => (
-                      <button
-                        key={act.id}
-                        onClick={() => handleExecuteAction(act)}
-                        disabled={loading}
-                        className="px-2.5 py-1 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 rounded text-[11px] font-medium transition-colors flex items-center gap-1 disabled:opacity-50"
-                        title={act.description}
-                      >
-                        <Zap className="w-3 h-3 text-indigo-400" />
-                        <span>{act.label}</span>
-                      </button>
-                    ))}
+                    {m.actions.map((act) => {
+                      const renderActionIcon = () => {
+                        switch (act.id) {
+                          case 'REPLAY_DLQ':
+                            return <RotateCcw className="w-3 h-3 text-amber-400" />;
+                          case 'CANCEL_PENDING':
+                            return <Ban className="w-3 h-3 text-rose-400" />;
+                          case 'PURGE_TERMINAL':
+                            return <Trash2 className="w-3 h-3 text-rose-400" />;
+                          case 'PAUSE_ENGINE':
+                          case 'RESUME_ENGINE':
+                            return <Play className="w-3 h-3 text-emerald-400" />;
+                          default:
+                            return <Zap className="w-3 h-3 text-indigo-400" />;
+                        }
+                      };
+                      return (
+                        <button
+                          key={act.id}
+                          onClick={() => handleExecuteAction(act)}
+                          disabled={loading}
+                          className="px-2.5 py-1 bg-indigo-500/10 hover:bg-indigo-500/20 text-indigo-300 border border-indigo-500/30 rounded text-[11px] font-medium transition-colors flex items-center gap-1 disabled:opacity-50"
+                          title={act.description}
+                        >
+                          {renderActionIcon()}
+                          <span>{act.label}</span>
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>

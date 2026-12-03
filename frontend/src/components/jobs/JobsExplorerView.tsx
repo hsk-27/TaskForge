@@ -12,7 +12,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
-import { Job, JobStatus, JobType, PaginatedResponse } from '../../types';
+import { Job, PaginatedResponse } from '../../types';
 import { api } from '../../api/client';
 import { StatusBadge } from '../common/StatusBadge';
 import { JobDetailsModal } from './JobDetailsModal';
@@ -383,6 +383,7 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
         <JobDetailsModal
           job={selectedJob}
           onClose={() => setSelectedJob(null)}
+          onSelectJob={(targetJob) => setSelectedJob(targetJob)}
           onCancel={async (id) => {
             await onCancelJob(id);
             setSelectedJob(null);

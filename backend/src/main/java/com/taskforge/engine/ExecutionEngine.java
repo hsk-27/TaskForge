@@ -6,6 +6,7 @@ import com.taskforge.domain.JobAttempt;
 import com.taskforge.domain.JobStatus;
 import com.taskforge.dto.response.WorkerInfoResponse;
 import com.taskforge.event.JobEventPublisher;
+import com.taskforge.exception.EngineShuttingDownException;
 import com.taskforge.exception.QueueFullException;
 import com.taskforge.handler.JobExecutionResult;
 import com.taskforge.handler.JobHandler;
@@ -23,7 +24,6 @@ import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -150,7 +150,7 @@ public class ExecutionEngine {
      */
     public void enqueue(String jobId, int priority) {
         if (!isRunning.get()) {
-            throw new IllegalStateException("Execution Engine is not running");
+            throw new EngineShuttingDownException("Execution Engine is not running or shutting down");
         }
         boolean enqueued = queue.offer(jobId, priority);
         if (!enqueued) {

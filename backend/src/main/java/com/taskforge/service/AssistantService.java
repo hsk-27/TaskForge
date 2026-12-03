@@ -1,14 +1,13 @@
 package com.taskforge.service;
 
 import com.taskforge.config.EngineProperties;
-import com.taskforge.domain.Job;
-import com.taskforge.domain.JobStatus;
 import com.taskforge.domain.JobType;
 import com.taskforge.dto.request.BatchJobRequest;
 import com.taskforge.dto.request.ChatRequest;
 import com.taskforge.dto.response.BatchJobResponse;
 import com.taskforge.dto.response.ChatAction;
 import com.taskforge.dto.response.ChatResponse;
+import com.taskforge.dto.response.EngineMetricsResponse;
 import com.taskforge.engine.ExecutionEngine;
 import com.taskforge.metrics.MetricsService;
 import com.taskforge.repository.JobRepository;
@@ -93,26 +92,26 @@ public class AssistantService {
 
     private Map<String, Object> captureSnapshot() {
         Map<String, Object> snapshot = new LinkedHashMap<>();
+        EngineMetricsResponse metrics = metricsService.getMetrics();
         int activeWorkers = executionEngine.getActiveWorkerCount();
         int totalWorkers = properties.getWorkerCount();
         int queueSize = executionEngine.getQueue().size();
         int queueCapacity = properties.getQueueCapacity();
-        long queuedJobs = jobRepository.countByStatus(JobStatus.QUEUED);
-        long runningJobs = jobRepository.countByStatus(JobStatus.RUNNING);
-        long succeededJobs = jobRepository.countByStatus(JobStatus.SUCCEEDED);
-        long failedJobs = jobRepository.countByStatus(JobStatus.FAILED);
-        long cancelledJobs = jobRepository.countByStatus(JobStatus.CANCELLED);
         boolean isPaused = executionEngine.isPaused();
 
         snapshot.put("activeWorkers", activeWorkers);
         snapshot.put("totalWorkers", totalWorkers);
         snapshot.put("queueSize", queueSize);
         snapshot.put("queueCapacity", queueCapacity);
-        snapshot.put("queuedJobs", queuedJobs);
-        snapshot.put("runningJobs", runningJobs);
-        snapshot.put("succeededJobs", succeededJobs);
-        snapshot.put("failedJobs", failedJobs);
-        snapshot.put("cancelledJobs", cancelledJobs);
+        snapshot.put("queuedJobs", metrics.queuedJobs());
+        snapshot.put("runningJobs", metrics.runningJobs());
+        snapshot.put("succeededJobs", metrics.succeededJobs());
+        snapshot.put("failedJobs", metrics.failedJobs());
+        snapshot.put("cancelledJobs", metrics.cancelledJobs());
+        snapshot.put("successRatePercent", metrics.successRatePercent());
+        snapshot.put("averageExecutionDurationMs", metrics.averageExecutionDurationMs());
+        snapshot.put("averageQueueWaitDurationMs", metrics.averageQueueWaitDurationMs());
+        snapshot.put("throughputPerMinute", metrics.throughputPerMinute());
         snapshot.put("isPaused", isPaused);
         return snapshot;
     }
@@ -125,6 +124,7 @@ public class AssistantService {
     }
 
     private ChatResponse executeAction(String actionId, String persona, Map<String, Object> snapshot) {
+        log.info("Ops Copilot executing directive [{}] under persona [{}]", actionId, persona);
         List<ChatAction> actions = new ArrayList<>();
         StringBuilder reply = new StringBuilder();
 
@@ -292,6 +292,9 @@ public class AssistantService {
                     .append(totalWorkers > 0 ? (activeWorkers * 100 / totalWorkers) : 0).append("%)\n")
                     .append("- **Execution Buffer Fill:** `").append(queueSize).append("/").append(queueCapacity).append("` slots (")
                     .append(queueCapacity > 0 ? (queueSize * 100 / queueCapacity) : 0).append("%)\n")
+                    .append("- **SLA Success Rate:** `").append(snapshot.get("successRatePercent")).append("%` | **Throughput:** `")
+                    .append(snapshot.get("throughputPerMinute")).append(" jobs/min` | **Avg Exec Latency:** `")
+                    .append(snapshot.get("averageExecutionDurationMs")).append(" ms`\n")
                     .append("- **Pending Queue Backlog:** ").append(queuedJobs).append(" tasks\n")
                     .append("- **Dead Letter Queue (DLQ):** ").append(failedJobs).append(" tasks permanently failed\n\n");
 

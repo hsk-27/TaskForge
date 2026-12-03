@@ -1,8 +1,8 @@
 import React, { useState } from 'react';
 import {
-  Activity,
   Cpu,
   Layers,
+  Leaf,
   Pause,
   Play,
   RotateCcw,
@@ -28,12 +28,14 @@ export const Header: React.FC<HeaderProps> = ({
   status,
   sseConnected,
   onTogglePause,
+  onToggleEcoMode,
   onClearData,
   onOpenCommandPalette,
   onOpenChat,
 }) => {
   const isRunning = status?.isRunning ?? false;
   const isPaused = status?.isPaused ?? false;
+  const isEco = status?.ecoMode ?? true;
   const [audioActive, setAudioActive] = useState(audioTelemetry.isEnabled());
 
   const handleToggleAudio = () => {
@@ -136,6 +138,22 @@ export const Header: React.FC<HeaderProps> = ({
           <span>Queue:</span>
           <span className="text-zinc-100 font-semibold">{status?.queueSize ?? 0}/{status?.queueCapacity ?? 0}</span>
         </div>
+
+        {/* Eco-Mode Toggle */}
+        {onToggleEcoMode && (
+          <button
+            onClick={onToggleEcoMode}
+            className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium rounded-md border transition-colors shadow-sm ${
+              isEco
+                ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20 hover:bg-emerald-500/20'
+                : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-400 border-white/[0.08] hover:text-zinc-200'
+            }`}
+            title={isEco ? 'Eco-Mode active: cooperative thread throttling enabled' : 'Eco-Mode off: high-throughput polling active'}
+          >
+            <Leaf className="w-3.5 h-3.5" />
+            <span className="font-mono text-[11px]">{isEco ? 'ECO' : 'TURBO'}</span>
+          </button>
+        )}
 
         {/* Pause/Resume Cluster Processing */}
         <button

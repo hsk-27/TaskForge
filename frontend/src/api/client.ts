@@ -14,6 +14,7 @@ import {
   JobAttempt,
   JobDagInfo,
   JobEvent,
+  JobProgressPayload,
   PaginatedResponse,
 } from '../types';
 
@@ -192,10 +193,10 @@ export const api = {
 
   // SSE Stream
   subscribeToEvents(
-    onEvent: (event: any) => void,
-    onError?: (err: any) => void,
+    onEvent: (event: JobEvent) => void,
+    onError?: (err: Event) => void,
     onConnect?: () => void,
-    onProgress?: (progress: any) => void
+    onProgress?: (progress: JobProgressPayload) => void
   ): () => void {
     const eventSource = new EventSource(`${API_BASE}/events/stream`);
 

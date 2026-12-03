@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowRight, Clock, Download, GitFork, History, RefreshCw, ShieldCheck, X } from 'lucide-react';
+import { AlertTriangle, ArrowRight, Clock, Download, GitFork, History, ShieldCheck, X } from 'lucide-react';
 import { Job, JobAttempt, JobDagInfo, JobEvent } from '../../types';
 import { api } from '../../api/client';
 import { StatusBadge } from '../common/StatusBadge';
@@ -9,6 +9,7 @@ interface JobDetailsModalProps {
   onClose: () => void;
   onRetry: (id: string) => void;
   onCancel: (id: string) => void;
+  onSelectJob?: (job: Job) => void;
 }
 
 export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
@@ -16,6 +17,7 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
   onClose,
   onRetry,
   onCancel,
+  onSelectJob,
 }) => {
   const [attempts, setAttempts] = useState<JobAttempt[]>([]);
   const [events, setEvents] = useState<JobEvent[]>([]);
@@ -213,14 +215,20 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
               <div className="flex flex-wrap items-center gap-2.5 overflow-x-auto py-1">
                 {dagInfo.parentJob && (
                   <>
-                    <div className="p-2.5 bg-[#0d0e11] border border-white/[0.08] rounded-md min-w-[160px]">
+                    <button
+                      type="button"
+                      onClick={() => onSelectJob && dagInfo.parentJob && onSelectJob(dagInfo.parentJob)}
+                      disabled={!onSelectJob}
+                      className="text-left p-2.5 bg-[#0d0e11] border border-white/[0.08] hover:border-indigo-500/40 rounded-md min-w-[160px] transition-colors disabled:cursor-default"
+                      title={onSelectJob ? 'Inspect upstream prerequisite job' : undefined}
+                    >
                       <span className="text-[10px] text-zinc-500 block uppercase font-mono tracking-wider">Prerequisite Upstream</span>
                       <span className="text-zinc-200 font-medium truncate block max-w-[180px] text-xs">{dagInfo.parentJob.name}</span>
                       <div className="mt-1 flex items-center gap-1.5">
                         <StatusBadge status={dagInfo.parentJob.status} size="sm" />
                         <span className="text-[10px] text-zinc-500 font-mono">{dagInfo.parentJob.id.slice(0, 8)}...</span>
                       </div>
-                    </div>
+                    </button>
                     <ArrowRight className="w-4 h-4 text-zinc-600 flex-shrink-0" />
                   </>
                 )}
@@ -237,13 +245,20 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
                     <ArrowRight className="w-4 h-4 text-zinc-600 flex-shrink-0" />
                     <div className="flex flex-col gap-1.5">
                       {dagInfo.downstreamJobs.map((child) => (
-                        <div key={child.id} className="p-2 bg-[#0d0e11] border border-white/[0.08] rounded-md flex items-center gap-2.5">
+                        <button
+                          type="button"
+                          key={child.id}
+                          onClick={() => onSelectJob && onSelectJob(child)}
+                          disabled={!onSelectJob}
+                          className="text-left p-2 bg-[#0d0e11] border border-white/[0.08] hover:border-indigo-500/40 rounded-md flex items-center gap-2.5 transition-colors disabled:cursor-default"
+                          title={onSelectJob ? 'Inspect downstream dependent job' : undefined}
+                        >
                           <div>
                             <span className="text-zinc-300 font-medium text-xs block">{child.name}</span>
                             <span className="text-[10px] text-zinc-500 font-mono">{child.id.slice(0, 8)}...</span>
                           </div>
                           <StatusBadge status={child.status} size="sm" />
-                        </div>
+                        </button>
                       ))}
                     </div>
                   </>
@@ -268,7 +283,7 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
             <div>
               <span className="text-xs font-semibold text-zinc-300 block mb-1.5">Task Payload Specification</span>
               <pre className="p-3 bg-[#16171b] border border-white/[0.05] rounded-lg text-zinc-300 font-mono text-[11px] overflow-x-auto">
-                {job.payload}
+                {parsedPayload ? JSON.stringify(parsedPayload, null, 2) : job.payload}
               </pre>
             </div>
           )}

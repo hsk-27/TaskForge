@@ -24,7 +24,7 @@ export const BatchSubmitModal: React.FC<BatchSubmitModalProps> = ({
   const [prefix] = useState('batch-task');
   const [jobType, setJobType] = useState<string>('MIXED');
   const [simulatedDurationMs, setSimulatedDurationMs] = useState(100);
-  const [failureRate] = useState(0.05);
+  const [failureRate, setFailureRate] = useState(0.05);
   const [maxAttempts, setMaxAttempts] = useState(3);
   const [isSequential, setIsSequential] = useState(false);
   const [submitting, setSubmitting] = useState(false);
@@ -145,6 +145,33 @@ export const BatchSubmitModal: React.FC<BatchSubmitModalProps> = ({
                 value={simulatedDurationMs}
                 onChange={(e) => setSimulatedDurationMs(Number(e.target.value))}
                 className="w-full px-3 py-1.5 bg-[#08090a] border border-white/[0.08] rounded-md text-zinc-100 font-mono text-xs focus:outline-none focus:border-indigo-500 transition-colors"
+              />
+            </div>
+
+            <div>
+              <label className="block text-zinc-300 mb-1 font-medium text-xs">Max Retry Attempts (1 - 10)</label>
+              <input
+                type="number"
+                min="1"
+                max="10"
+                value={maxAttempts}
+                onChange={(e) => setMaxAttempts(Math.max(1, Math.min(10, Number(e.target.value))))}
+                className="w-full px-3 py-1.5 bg-[#08090a] border border-white/[0.08] rounded-md text-zinc-100 font-mono text-xs focus:outline-none focus:border-indigo-500 transition-colors"
+              />
+            </div>
+
+            <div>
+              <label className="block text-zinc-300 mb-1 font-medium text-xs">
+                Fault Injection Rate ({Math.round(failureRate * 100)}%)
+              </label>
+              <input
+                type="range"
+                min="0"
+                max="1"
+                step="0.05"
+                value={failureRate}
+                onChange={(e) => setFailureRate(Number(e.target.value))}
+                className="w-full h-2 mt-2 bg-zinc-800 rounded-lg accent-rose-500 cursor-pointer"
               />
             </div>
           </div>

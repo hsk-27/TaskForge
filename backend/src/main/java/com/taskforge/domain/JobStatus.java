@@ -1,7 +1,5 @@
 package com.taskforge.domain;
 
-import java.util.Set;
-
 /**
  * Explicit state machine for TaskForge Job lifecycle.
  *

@@ -60,6 +60,7 @@ class JobQueueTest {
         queue.offer("urgent", 50);
 
         // Expect: urgent (50) -> high-1 (10) -> high-2 (10) -> low-1 (0) -> low-2 (0)
+        assertEquals("urgent", queue.peek());
         assertEquals("urgent", queue.poll());
         assertEquals("high-1", queue.poll());
         assertEquals("high-2", queue.poll());

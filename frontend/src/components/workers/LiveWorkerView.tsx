@@ -1,6 +1,6 @@
 import React from 'react';
 import { EngineStatus } from '../../types';
-import { Cpu, Layers, Server, ShieldCheck, Zap } from 'lucide-react';
+import { Cpu, Server, ShieldCheck } from 'lucide-react';
 
 interface LiveWorkerViewProps {
   status: EngineStatus | null;
@@ -32,6 +32,18 @@ export const LiveWorkerView: React.FC<LiveWorkerViewProps> = ({ status, onScaleW
           <p className="text-xs text-zinc-400 mt-1">
             Dedicated execution threads claiming tasks from the prioritized queue buffer outside database transactions.
           </p>
+          {status && (
+            <div className="flex flex-wrap items-center gap-3 mt-2 text-[11px] font-mono text-zinc-400">
+              <span className="flex items-center gap-1">
+                <Cpu className="w-3.5 h-3.5 text-indigo-400" />
+                <span>{status.availableProcessors} vCPU Cores</span>
+              </span>
+              <span className="flex items-center gap-1">
+                <Server className="w-3.5 h-3.5 text-emerald-400" />
+                <span>JVM Heap: {status.jvmUsedMemoryMb} / {status.jvmMaxMemoryMb} MB</span>
+              </span>
+            </div>
+          )}
         </div>
 
         {/* Dynamic Scaling Controls */}
