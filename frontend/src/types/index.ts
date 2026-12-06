@@ -116,6 +116,13 @@ export interface PaginatedResponse<T> {
   number: number;
 }
 
+export interface BatchJobResponse {
+  submittedCount: number;
+  rejectedCount: number;
+  jobIds: string[];
+  message: string;
+}
+
 export type AssistantPersona = 'SRE' | 'OPERATOR' | 'DEVELOPER' | 'AUDITOR' | 'STUDENT' | 'NOVICE';
 
 export interface ChatAction {

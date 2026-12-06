@@ -3,6 +3,7 @@ package com.taskforge.metrics;
 import com.taskforge.domain.JobStatus;
 import com.taskforge.dto.response.EngineMetricsResponse;
 import com.taskforge.repository.JobRepository;
+import com.taskforge.security.SecretRedactor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -52,7 +53,7 @@ public class MetricsService {
             for (Object[] row : rawFailures) {
                 if (row.length >= 2 && row[0] != null) {
                     Map<String, Object> map = new HashMap<>();
-                    map.put("reason", row[0].toString());
+                    map.put("reason", SecretRedactor.redactText(row[0].toString()));
                     map.put("count", row[1]);
                     topFailures.add(map);
                 }

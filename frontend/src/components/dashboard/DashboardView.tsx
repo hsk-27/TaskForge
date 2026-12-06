@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { EngineMetrics, EngineStatus, JobEvent } from '../../types';
+import { BatchJobResponse, EngineMetrics, EngineStatus, JobEvent } from '../../types';
 import { MetricsCards } from './MetricsCards';
 import { ThroughputChart } from './ThroughputChart';
 import { RecentEventsFeed } from './RecentEventsFeed';
@@ -17,20 +17,24 @@ interface DashboardViewProps {
   metrics: EngineMetrics | null;
   status: EngineStatus | null;
   events: JobEvent[];
+  sseConnected?: boolean;
   onRefresh: () => void;
   onOpenCreateModal: () => void;
   onOpenBatchModal: () => void;
-  onBatchSubmit?: (batch: any) => Promise<void>;
+  onBatchSubmit?: (batch: any) => Promise<BatchJobResponse | void>;
+  onNotify?: (text: string, tone?: 'info' | 'success' | 'error') => void;
 }
 
 export const DashboardView: React.FC<DashboardViewProps> = ({
   metrics,
   status,
   events,
+  sseConnected = false,
   onRefresh,
   onOpenCreateModal,
   onOpenBatchModal,
   onBatchSubmit,
+  onNotify,
 }) => {
   const [dispatching, setDispatching] = useState<string | null>(null);
 
@@ -79,10 +83,23 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       }
     } catch (err: any) {
       console.error('Dispatch error:', err);
+      onNotify?.(`Dispatch error: ${err.message}`, 'error');
     } finally {
       setDispatching(null);
     }
   };
+
+  const failedJobsCount = metrics?.failedJobs ?? 0;
+  const slaBadgeClass = status?.isPaused
+    ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
+    : failedJobsCount > 0
+      ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
+      : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
+  const slaLabel = status?.isPaused
+    ? 'ENGINE PAUSED'
+    : failedJobsCount > 0
+      ? `DLQ ALERT (${failedJobsCount})`
+      : 'SLA NORMAL';
 
   return (
     <div className="space-y-4 font-sans">
@@ -91,8 +108,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
         <div>
           <div className="flex items-center gap-2.5">
             <h2 className="text-sm font-semibold text-zinc-100">Cluster Operations Console</h2>
-            <span className="text-[10px] font-mono font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded">
-              SLA NORMAL
+            <span className={`text-[10px] font-mono font-medium border px-2 py-0.5 rounded ${slaBadgeClass}`}>
+              {slaLabel}
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
@@ -175,7 +192,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
       <ThroughputChart metrics={metrics} />
 
       {/* Live Event Stream */}
-      <RecentEventsFeed events={events} />
+      <RecentEventsFeed events={events} sseConnected={sseConnected} />
     </div>
   );
 };

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertOctagon,
   Ban,
@@ -12,7 +12,7 @@ import {
   Trash2,
   Zap,
 } from 'lucide-react';
-import { Job, PaginatedResponse } from '../../types';
+import { BatchJobResponse, Job, PaginatedResponse } from '../../types';
 import { api } from '../../api/client';
 import { StatusBadge } from '../common/StatusBadge';
 import { JobDetailsModal } from './JobDetailsModal';
@@ -27,8 +27,10 @@ interface JobsExplorerViewProps {
   searchQuery: string;
   currentPage: number;
   onFilterChange: (status?: string, type?: string, search?: string, page?: number) => void;
+  onRefresh?: () => void;
+  onNotify?: (text: string, tone?: 'info' | 'success' | 'error') => void;
   onCreateJob: (job: any) => Promise<void>;
-  onBatchSubmit: (batch: any) => Promise<void>;
+  onBatchSubmit: (batch: any) => Promise<BatchJobResponse | void>;
   onCancelJob: (id: string) => Promise<void>;
   onRetryJob: (id: string) => Promise<void>;
 }
@@ -41,6 +43,8 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
   searchQuery,
   currentPage,
   onFilterChange,
+  onRefresh,
+  onNotify,
   onCreateJob,
   onBatchSubmit,
   onCancelJob,
@@ -55,6 +59,10 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
   const [cancellingPending, setCancellingPending] = useState(false);
   const [purgingTerminal, setPurgingTerminal] = useState(false);
 
+  useEffect(() => {
+    setSearchVal(searchQuery);
+  }, [searchQuery]);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     onFilterChange(statusFilter, typeFilter, searchVal, 0);
@@ -65,10 +73,11 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
     setCancellingPending(true);
     try {
       const res = await api.cancelAllPending();
-      alert(`Bulk Action: ${res.message}`);
+      onNotify?.(`Bulk Action: ${res.message}`, 'info');
       onFilterChange(statusFilter, typeFilter, searchVal, currentPage);
+      onRefresh?.();
     } catch (err: any) {
-      alert(`Error cancelling pending jobs: ${err.message}`);
+      onNotify?.(`Error cancelling pending jobs: ${err.message}`, 'error');
     } finally {
       setCancellingPending(false);
     }
@@ -79,10 +88,11 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
     setPurgingTerminal(true);
     try {
       const res = await api.purgeTerminalJobs();
-      alert(`Bulk Action: ${res.message}`);
+      onNotify?.(`Bulk Action: ${res.message}`, 'info');
       onFilterChange(statusFilter, typeFilter, searchVal, 0);
+      onRefresh?.();
     } catch (err: any) {
-      alert(`Error purging terminal jobs: ${err.message}`);
+      onNotify?.(`Error purging terminal jobs: ${err.message}`, 'error');
     } finally {
       setPurgingTerminal(false);
     }
@@ -92,10 +102,11 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
     setReplayingDlq(true);
     try {
       const res = await api.replayDlq();
-      alert(`Dead Letter Queue: ${res.message}`);
+      onNotify?.(`Dead Letter Queue: ${res.message}`, 'success');
       onFilterChange(statusFilter, typeFilter, searchVal, currentPage);
+      onRefresh?.();
     } catch (err: any) {
-      alert(`Error replaying DLQ: ${err.message}`);
+      onNotify?.(`Error replaying DLQ: ${err.message}`, 'error');
     } finally {
       setReplayingDlq(false);
     }
@@ -114,8 +125,9 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      onNotify?.('Diagnostic audit exported', 'success');
     } catch (err: any) {
-      alert(`Export error: ${err.message}`);
+      onNotify?.(`Export error: ${err.message}`, 'error');
     } finally {
       setExporting(false);
     }
@@ -385,12 +397,20 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
           onClose={() => setSelectedJob(null)}
           onSelectJob={(targetJob) => setSelectedJob(targetJob)}
           onCancel={async (id) => {
-            await onCancelJob(id);
-            setSelectedJob(null);
+            try {
+              await onCancelJob(id);
+              setSelectedJob(null);
+            } catch {
+              // Toast handled upstream
+            }
           }}
           onRetry={async (id) => {
-            await onRetryJob(id);
-            setSelectedJob(null);
+            try {
+              await onRetryJob(id);
+              setSelectedJob(null);
+            } catch {
+              // Toast handled upstream
+            }
           }}
         />
       )}

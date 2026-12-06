@@ -190,7 +190,7 @@ TaskForge implements a database-enforced deduplication engine:
 2. **Atomic Verification in `JobService.createJob()`:**
    - Checks if `request.idempotencyKey()` is non-null.
    - Queries `jobRepository.findByIdempotencyKey(key)`.
-   - If present, returns the existing job immediately (`200 OK`) and logs a `JOB_DEDUPLICATED` event without enqueuing any duplicate workload.
+   - If present, returns the existing job immediately (`201 Created`) and logs a `JOB_DEDUPLICATED` event without enqueuing any duplicate workload.
 
 ---
 
@@ -198,7 +198,7 @@ TaskForge implements a database-enforced deduplication engine:
 
 Workflows composed of multiple sequential stages declare dependencies via `dependsOnJobId`:
 1. **Post-Commit Queueing:** A dependent child task is only submitted to the in-memory queue after its parent task completes with status `SUCCEEDED` and commits to disk.
-2. **Cascading Abort:** If an upstream step fails permanently (exhausting retries) or is cancelled by an operator, `JobService.cancelJob()` or the failure handler immediately traverses downstream descendants and transitions them to `CANCELLED` with a `CASCADE_ABORT` audit event.
+2. **Cascading Abort:** If an upstream step fails permanently (exhausting retries) or is cancelled by an operator, `ExecutionEngine.cascadeAbortDependents()` immediately traverses downstream descendants and transitions them to `FAILED` (on upstream failure) or `CANCELLED` (on upstream cancellation) with a `CASCADE_ABORT` audit event.
 3. **DAG Resolution Endpoint (`GET /api/v1/jobs/{id}/dag`):** Dynamically reconstructs the pipeline graph by finding the upstream parent and all downstream dependents.
 
 ---

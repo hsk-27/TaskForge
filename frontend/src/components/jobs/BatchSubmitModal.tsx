@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { GitCommit, X } from 'lucide-react';
 
 interface BatchSubmitModalProps {
@@ -12,7 +12,7 @@ interface BatchSubmitModalProps {
     failureRate: number;
     maxAttempts: number;
     isSequential?: boolean;
-  }) => Promise<void>;
+  }) => Promise<any>;
 }
 
 export const BatchSubmitModal: React.FC<BatchSubmitModalProps> = ({
@@ -29,6 +29,19 @@ export const BatchSubmitModal: React.FC<BatchSubmitModalProps> = ({
   const [isSequential, setIsSequential] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (isOpen) {
+      setCount(20);
+      setJobType('MIXED');
+      setSimulatedDurationMs(100);
+      setFailureRate(0.05);
+      setMaxAttempts(3);
+      setIsSequential(false);
+      setError(null);
+      setSubmitting(false);
+    }
+  }, [isOpen]);
 
   if (!isOpen) return null;
 

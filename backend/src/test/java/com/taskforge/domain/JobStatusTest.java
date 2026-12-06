@@ -19,6 +19,9 @@ class JobStatusTest {
         assertFalse(JobStatus.SUCCEEDED.canTransitionTo(JobStatus.RUNNING));
         assertFalse(JobStatus.FAILED.canTransitionTo(JobStatus.RUNNING));
         assertFalse(JobStatus.CANCELLED.canTransitionTo(JobStatus.QUEUED));
+        assertFalse(JobStatus.SUCCEEDED.canTransitionTo(JobStatus.SUCCEEDED));
+        assertFalse(JobStatus.FAILED.canTransitionTo(JobStatus.FAILED));
+        assertFalse(JobStatus.CANCELLED.canTransitionTo(JobStatus.CANCELLED));
     }
 
     @Test

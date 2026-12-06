@@ -7,6 +7,7 @@
  */
 import {
   AssistantPersona,
+  BatchJobResponse,
   ChatResponse,
   EngineMetrics,
   EngineStatus,
@@ -114,12 +115,13 @@ export const api = {
     simulatedDurationMs?: number;
     maxAttempts?: number;
     isSequential?: boolean;
-  }): Promise<{ submittedCount: number; rejectedCount: number; jobIds: string[]; message: string }> {
+    payload?: string;
+  }): Promise<BatchJobResponse> {
     const payload = {
       ...batch,
       simulatedDurationMs: batch.simulatedDurationMs ?? batch.durationMs,
     };
-    return request('/jobs/batch', {
+    return request<BatchJobResponse>('/jobs/batch', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
@@ -196,7 +198,8 @@ export const api = {
     onEvent: (event: JobEvent) => void,
     onError?: (err: Event) => void,
     onConnect?: () => void,
-    onProgress?: (progress: JobProgressPayload) => void
+    onProgress?: (progress: JobProgressPayload) => void,
+    onHeartbeat?: () => void
   ): () => void {
     const eventSource = new EventSource(`${API_BASE}/events/stream`);
 
@@ -204,13 +207,16 @@ export const api = {
       if (onConnect) onConnect();
     };
 
-    eventSource.addEventListener('CONNECTED', (e) => {
-      console.log('SSE Stream Connected:', e.data);
+    eventSource.addEventListener('CONNECTED', () => {
       if (onConnect) onConnect();
     });
 
     eventSource.addEventListener('HEARTBEAT', () => {
-      if (onConnect) onConnect();
+      if (onHeartbeat) {
+        onHeartbeat();
+      } else if (onConnect) {
+        onConnect();
+      }
     });
 
     eventSource.addEventListener('JOB_EVENT', (e) => {

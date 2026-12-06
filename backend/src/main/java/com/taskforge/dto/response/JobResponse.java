@@ -3,6 +3,7 @@ package com.taskforge.dto.response;
 import com.taskforge.domain.Job;
 import com.taskforge.domain.JobStatus;
 import com.taskforge.domain.JobType;
+import com.taskforge.security.SecretRedactor;
 
 import java.time.Instant;
 
@@ -34,14 +35,14 @@ public record JobResponse(
                 job.getJobType(),
                 job.getStatus(),
                 job.getPriority(),
-                job.getPayload(),
+                SecretRedactor.redactPayload(job.getPayload()),
                 job.getCreatedAt(),
                 job.getScheduledExecutionAt(),
                 job.getStartedAt(),
                 job.getCompletedAt(),
                 job.getAttemptCount(),
                 job.getMaxAttempts(),
-                job.getLastErrorMessage(),
+                SecretRedactor.redactText(job.getLastErrorMessage()),
                 job.getWorkerId(),
                 job.getExecutionDurationMs(),
                 job.getQueueWaitDurationMs(),

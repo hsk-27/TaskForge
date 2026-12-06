@@ -1,6 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { ShieldCheck } from 'lucide-react';
-import { EngineStatus } from '../../types';
+import { BatchJobResponse, EngineStatus } from '../../types';
 import { api } from '../../api/client';
 
 interface FailureLabViewProps {
@@ -14,7 +14,7 @@ interface FailureLabViewProps {
     simulatedDurationMs?: number;
     maxAttempts: number;
     payload?: string;
-  }) => Promise<void>;
+  }) => Promise<BatchJobResponse | void>;
   onUpdateSettings: (settings: {
     workerCount?: number;
     queueCapacity?: number;
@@ -23,6 +23,7 @@ interface FailureLabViewProps {
   }) => Promise<void>;
   onTogglePause: () => void;
   onClearData: () => Promise<void>;
+  onRefresh?: () => void;
 }
 
 export const FailureLabView: React.FC<FailureLabViewProps> = ({
@@ -31,6 +32,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
   onUpdateSettings,
   onTogglePause,
   onClearData,
+  onRefresh,
 }) => {
   const [workerCount, setWorkerCount] = useState(status?.workerCount ?? 2);
   const [queueCapacity, setQueueCapacity] = useState(status?.queueCapacity ?? 100);
@@ -38,6 +40,15 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
   const [baseBackoffMs, setBaseBackoffMs] = useState(1000);
   const [scenarioRunning, setScenarioRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (status?.workerCount !== undefined) {
+      setWorkerCount(status.workerCount);
+    }
+    if (status?.queueCapacity !== undefined) {
+      setQueueCapacity(status.queueCapacity);
+    }
+  }, [status?.workerCount, status?.queueCapacity]);
 
   const handleApplySettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,9 +65,13 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
     setScenarioRunning(true);
     setMessage(`Dispatching scenario: ${title}...`);
     try {
-      await onLaunchScenario(config);
-      setMessage(`Scenario "${title}" launched successfully`);
-      setTimeout(() => setMessage(null), 4000);
+      const res = await onLaunchScenario(config);
+      if (res && res.rejectedCount > 0) {
+        setMessage(`${title}: ${res.message}`);
+      } else {
+        setMessage(`Scenario "${title}" launched successfully`);
+      }
+      setTimeout(() => setMessage(null), 5000);
     } catch (err: any) {
       setMessage(`Scenario error: ${err.message}`);
     } finally {
@@ -69,25 +84,28 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
     setMessage('Dispatching concurrent duplicate submissions with shared idempotency key...');
     try {
       const testKey = `idem-lab-${Date.now()}`;
-      const job1 = await api.createJob({
-        name: 'Idempotent Deduplication Task (Call 1)',
-        jobType: 'COMPUTE',
-        priority: 5,
-        idempotencyKey: testKey,
-        payload: '{"test": "dedup-validation"}',
-      });
-      const job2 = await api.createJob({
-        name: 'Idempotent Deduplication Task (Call 2 - Duplicate)',
-        jobType: 'COMPUTE',
-        priority: 5,
-        idempotencyKey: testKey,
-        payload: '{"test": "dedup-validation"}',
-      });
+      const [job1, job2] = await Promise.all([
+        api.createJob({
+          name: 'Idempotent Deduplication Task (Call 1)',
+          jobType: 'COMPUTE',
+          priority: 5,
+          idempotencyKey: testKey,
+          payload: '{"test": "dedup-validation"}',
+        }),
+        api.createJob({
+          name: 'Idempotent Deduplication Task (Call 2 - Duplicate)',
+          jobType: 'COMPUTE',
+          priority: 5,
+          idempotencyKey: testKey,
+          payload: '{"test": "dedup-validation"}',
+        }),
+      ]);
       if (job1.id === job2.id) {
-        setMessage(`Deduplication Validated! Both requests resolved to identical Job ID: ${job1.id.slice(0, 8)}...`);
+        setMessage(`Deduplication Validated! Concurrent requests resolved to identical Job ID: ${job1.id.slice(0, 8)}...`);
       } else {
         setMessage('Idempotency test completed.');
       }
+      onRefresh?.();
       setTimeout(() => setMessage(null), 5000);
     } catch (err: any) {
       setMessage(`Idempotency Test Error: ${err.message}`);
@@ -254,11 +272,11 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
 
           <form onSubmit={handleApplySettings} className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
             <div>
-              <label className="block text-zinc-300 mb-1 font-medium text-xs">Worker Thread Fleet (1 - 16)</label>
+              <label className="block text-zinc-300 mb-1 font-medium text-xs">Worker Thread Fleet (1 - 32)</label>
               <input
                 type="number"
                 min="1"
-                max="16"
+                max="32"
                 value={workerCount}
                 onChange={(e) => setWorkerCount(Number(e.target.value))}
                 className="w-full px-3 py-1.5 bg-[#08090a] border border-white/[0.08] rounded-md text-zinc-100 font-mono text-xs focus:outline-none focus:border-indigo-500"
@@ -266,10 +284,10 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-zinc-300 mb-1 font-medium text-xs">Queue Buffer Capacity (10 - 1000)</label>
+              <label className="block text-zinc-300 mb-1 font-medium text-xs">Queue Buffer Capacity (5 - 1000)</label>
               <input
                 type="number"
-                min="10"
+                min="5"
                 max="1000"
                 value={queueCapacity}
                 onChange={(e) => setQueueCapacity(Number(e.target.value))}

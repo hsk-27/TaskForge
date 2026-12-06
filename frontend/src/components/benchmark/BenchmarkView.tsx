@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Play } from 'lucide-react';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { api } from '../../api/client';
@@ -10,47 +10,79 @@ interface BenchmarkResult {
   throughputPerSec: number;
 }
 
+const isTerminalStatus = (status: string) =>
+  status === 'SUCCEEDED' || status === 'FAILED' || status === 'CANCELLED';
+
 export const BenchmarkView: React.FC = () => {
   const [jobCount, setJobCount] = useState(30);
   const [workloadType, setWorkloadType] = useState<'SIMULATED_IO' | 'COMPUTE'>('SIMULATED_IO');
   const [running, setRunning] = useState(false);
   const [progressMsg, setProgressMsg] = useState<string | null>(null);
   const [results, setResults] = useState<BenchmarkResult[]>([]);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   const runComparativeBenchmark = async () => {
     setRunning(true);
     const benchmarkWorkerLevels = [2, 4, 8];
     const newResults: BenchmarkResult[] = [];
+    let originalWorkerCount: number | null = null;
 
     try {
-      for (const workers of benchmarkWorkerLevels) {
-        setProgressMsg(`Scaling to ${workers} worker threads · executing ${jobCount} ${workloadType} tasks...`);
-        // 1. Scale workers
-        await api.updateEngineSettings({ workerCount: workers });
-        await new Promise((r) => setTimeout(r, 400));
+      const initialStatus = await api.getEngineStatus();
+      if (initialStatus.isPaused) {
+        setProgressMsg('Engine is currently paused. Resume execution engine before running benchmarks.');
+        return;
+      }
+      originalWorkerCount = initialStatus.workerCount;
+      const runBase = Date.now().toString(36);
 
-        // 2. Launch batch
+      for (const workers of benchmarkWorkerLevels) {
+        if (!mountedRef.current) break;
+        const runPrefix = `bench-${runBase}-w${workers}`;
+        setProgressMsg(`Scaling to ${workers} worker threads · executing ${jobCount} ${workloadType} tasks...`);
+
+        await api.updateEngineSettings({ workerCount: workers });
+        await new Promise((r) => setTimeout(r, 300));
+
         const start = performance.now();
         await api.createBatch({
           count: jobCount,
-          prefix: `bench-w${workers}`,
+          prefix: runPrefix,
           jobType: workloadType,
           simulatedDurationMs: workloadType === 'SIMULATED_IO' ? 60 : 20,
           failureRate: 0.0,
           maxAttempts: 1,
         });
 
-        // 3. Poll until queue and active workers are drained (bounded with 30s safety deadline)
         let finished = false;
-        const deadline = Date.now() + 30000;
-        while (!finished && Date.now() < deadline) {
+        const deadline = Date.now() + 45000;
+        while (!finished && Date.now() < deadline && mountedRef.current) {
           await new Promise((r) => setTimeout(r, 200));
-          const status = await api.getEngineStatus();
-          if (status.queueSize === 0 && status.activeWorkers === 0) {
+          const [batchPage, status] = await Promise.all([
+            api.getJobs({ search: runPrefix, page: 0, size: Math.max(jobCount, 60) }),
+            api.getEngineStatus(),
+          ]);
+          const allBatchTerminal =
+            batchPage.content.length >= jobCount &&
+            batchPage.content.every((j) => isTerminalStatus(j.status));
+          if (allBatchTerminal) {
             finished = true;
+          } else if (status.isPaused) {
+            throw new Error('Engine was paused during benchmark execution');
           }
         }
-        const elapsed = Math.round(performance.now() - start);
+        if (!mountedRef.current) break;
+        if (!finished) {
+          throw new Error(`Benchmark tier (${workers} workers) exceeded 45s completion deadline`);
+        }
+
+        const elapsed = Math.max(1, Math.round(performance.now() - start));
         const throughput = Math.round((jobCount / (elapsed / 1000)) * 10) / 10;
         newResults.push({
           workerCount: workers,
@@ -59,27 +91,40 @@ export const BenchmarkView: React.FC = () => {
           throughputPerSec: throughput,
         });
       }
-      setResults(newResults);
-      setProgressMsg('Benchmark suite completed successfully');
+      if (mountedRef.current) {
+        setResults(newResults);
+        setProgressMsg(
+          originalWorkerCount !== null
+            ? `Benchmark suite completed · restored ${originalWorkerCount} configured workers`
+            : 'Benchmark suite completed successfully'
+        );
+      }
     } catch (err: any) {
-      setProgressMsg(`Benchmark error: ${err.message}`);
+      if (mountedRef.current) {
+        setProgressMsg(`Benchmark error: ${err.message}`);
+      }
     } finally {
-      setRunning(false);
+      if (originalWorkerCount !== null) {
+        await api.updateEngineSettings({ workerCount: originalWorkerCount }).catch(() => {});
+      }
+      if (mountedRef.current) {
+        setRunning(false);
+      }
     }
   };
 
   return (
     <div className="space-y-4 font-sans select-none">
       {/* Header */}
-      <div className="p-4 bg-[#101726] border border-slate-800 rounded-lg shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+      <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold text-slate-100">Scalability &amp; Concurrency Benchmark</h2>
-            <span className="text-[11px] font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 px-2 py-0.5 rounded-full">
+            <h2 className="text-sm font-semibold text-zinc-100">Scalability &amp; Concurrency Benchmark</h2>
+            <span className="text-[10px] font-mono font-medium bg-indigo-500/10 text-indigo-400 border border-indigo-500/20 px-2 py-0.5 rounded">
               Comparative Analysis
             </span>
           </div>
-          <p className="text-xs text-slate-400 mt-1">
+          <p className="text-xs text-zinc-400 mt-1">
             Measures multi-threaded throughput and execution latency scaling across 2, 4, and 8 worker threads.
           </p>
         </div>
@@ -95,22 +140,22 @@ export const BenchmarkView: React.FC = () => {
       </div>
 
       {progressMsg && (
-        <div className="p-3 bg-slate-800/80 border border-slate-700 text-slate-200 text-xs font-medium rounded-md shadow-sm">
+        <div className="p-3 bg-[#121316] border border-indigo-500/30 text-indigo-300 text-xs font-mono font-medium rounded-md shadow-sm">
           {progressMsg}
         </div>
       )}
 
       {/* Benchmark Workload Selector */}
-      <div className="p-4 bg-[#101726] border border-slate-800 rounded-lg shadow-sm grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+      <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
         <div>
-          <label className="block text-slate-300 mb-2 font-medium">Workload Type</label>
+          <label className="block text-zinc-300 mb-2 font-medium">Workload Type</label>
           <div className="flex gap-2">
             <button
               onClick={() => setWorkloadType('SIMULATED_IO')}
               className={`flex-1 py-2 px-3 border rounded-md text-xs font-medium transition-colors ${
                 workloadType === 'SIMULATED_IO'
                   ? 'bg-indigo-600/15 text-indigo-400 border-indigo-500/40 shadow-sm'
-                  : 'bg-[#0b0f17] text-slate-400 border-slate-700 hover:text-slate-200'
+                  : 'bg-[#08090a] text-zinc-400 border-white/[0.08] hover:text-zinc-200'
               }`}
             >
               Simulated I/O (I/O Bound)
@@ -120,7 +165,7 @@ export const BenchmarkView: React.FC = () => {
               className={`flex-1 py-2 px-3 border rounded-md text-xs font-medium transition-colors ${
                 workloadType === 'COMPUTE'
                   ? 'bg-indigo-600/15 text-indigo-400 border-indigo-500/40 shadow-sm'
-                  : 'bg-[#0b0f17] text-slate-400 border-slate-700 hover:text-slate-200'
+                  : 'bg-[#08090a] text-zinc-400 border-white/[0.08] hover:text-zinc-200'
               }`}
             >
               Compute (CPU Bound)
@@ -129,7 +174,7 @@ export const BenchmarkView: React.FC = () => {
         </div>
 
         <div>
-          <div className="flex justify-between text-slate-300 mb-2 text-xs font-medium">
+          <div className="flex justify-between text-zinc-300 mb-2 text-xs font-medium">
             <span>Sample Tasks Per Worker Tier</span>
             <span className="font-mono text-indigo-400 font-semibold">{jobCount} tasks</span>
           </div>
@@ -147,27 +192,27 @@ export const BenchmarkView: React.FC = () => {
 
       {/* Benchmark Comparison Charts or Empty State */}
       {results.length === 0 ? (
-        <div className="p-8 bg-[#101726] border border-slate-800 rounded-lg text-center">
-          <div className="text-slate-400 text-xs">
-            Ready to benchmark. Click <span className="text-slate-200 font-medium">Run Scalability Suite</span> above to compare 2, 4, and 8 worker threads.
+        <div className="p-8 bg-[#121316] border border-white/[0.08] rounded-lg text-center">
+          <div className="text-zinc-400 text-xs">
+            Ready to benchmark. Click <span className="text-zinc-200 font-medium">Run Scalability Suite</span> above to compare 2, 4, and 8 worker threads.
           </div>
         </div>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="p-4 bg-[#101726] border border-slate-800 rounded-lg shadow-sm">
-            <div className="flex items-center justify-between mb-3 border-b border-slate-800/80 pb-2.5">
-              <span className="text-xs font-semibold text-slate-200 uppercase tracking-wide">Elapsed Duration (ms)</span>
-              <span className="text-[11px] text-slate-400 font-mono">Lower is Faster</span>
+          <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm">
+            <div className="flex items-center justify-between mb-3 border-b border-white/[0.08] pb-2.5">
+              <span className="text-xs font-semibold text-zinc-200 uppercase tracking-wide">Elapsed Duration (ms)</span>
+              <span className="text-[11px] text-zinc-400 font-mono">Lower is Faster</span>
             </div>
             <div className="h-56">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={results} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="2 2" stroke="#1e293b" vertical={false} />
-                  <XAxis dataKey="workerCount" stroke="#64748b" fontSize={11} tickFormatter={(v) => `${v} Workers`} />
-                  <YAxis stroke="#64748b" fontSize={11} />
+                  <CartesianGrid strokeDasharray="2 2" stroke="#27272a" vertical={false} />
+                  <XAxis dataKey="workerCount" stroke="#71717a" fontSize={11} tickFormatter={(v) => `${v} Workers`} />
+                  <YAxis stroke="#71717a" fontSize={11} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '6px' }}
-                    labelStyle={{ color: '#f8fafc', fontSize: '12px' }}
+                    contentStyle={{ backgroundColor: '#121316', borderColor: '#3f3f46', borderRadius: '6px' }}
+                    labelStyle={{ color: '#f4f4f5', fontSize: '12px' }}
                     formatter={(val) => [`${val} ms`, 'Elapsed']}
                   />
                   <Bar dataKey="durationMs" fill="#f59e0b" radius={[4, 4, 0, 0]} />
@@ -176,20 +221,20 @@ export const BenchmarkView: React.FC = () => {
             </div>
           </div>
 
-          <div className="p-4 bg-[#101726] border border-slate-800 rounded-lg shadow-sm">
-            <div className="flex items-center justify-between mb-3 border-b border-slate-800/80 pb-2.5">
-              <span className="text-xs font-semibold text-slate-200 uppercase tracking-wide">Throughput (Tasks / Sec)</span>
-              <span className="text-[11px] text-slate-400 font-mono">Higher is Better</span>
+          <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm">
+            <div className="flex items-center justify-between mb-3 border-b border-white/[0.08] pb-2.5">
+              <span className="text-xs font-semibold text-zinc-200 uppercase tracking-wide">Throughput (Tasks / Sec)</span>
+              <span className="text-[11px] text-zinc-400 font-mono">Higher is Better</span>
             </div>
             <div className="h-56">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart data={results} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="2 2" stroke="#1e293b" vertical={false} />
-                  <XAxis dataKey="workerCount" stroke="#64748b" fontSize={11} tickFormatter={(v) => `${v} Workers`} />
-                  <YAxis stroke="#64748b" fontSize={11} />
+                  <CartesianGrid strokeDasharray="2 2" stroke="#27272a" vertical={false} />
+                  <XAxis dataKey="workerCount" stroke="#71717a" fontSize={11} tickFormatter={(v) => `${v} Workers`} />
+                  <YAxis stroke="#71717a" fontSize={11} />
                   <Tooltip
-                    contentStyle={{ backgroundColor: '#0f172a', borderColor: '#334155', borderRadius: '6px' }}
-                    labelStyle={{ color: '#f8fafc', fontSize: '12px' }}
+                    contentStyle={{ backgroundColor: '#121316', borderColor: '#3f3f46', borderRadius: '6px' }}
+                    labelStyle={{ color: '#f4f4f5', fontSize: '12px' }}
                     formatter={(val) => [`${val} tasks/sec`, 'Throughput']}
                   />
                   <Bar dataKey="throughputPerSec" fill="#10b981" radius={[4, 4, 0, 0]} />
@@ -201,8 +246,8 @@ export const BenchmarkView: React.FC = () => {
       )}
 
       {/* Systems Engineering Scalability Explanation */}
-      <div className="p-4 bg-[#101726] border border-slate-800 rounded-lg text-xs text-slate-400 space-y-1.5">
-        <div className="font-semibold text-slate-300 mb-1">Concurrency Properties</div>
+      <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg text-xs text-zinc-400 space-y-1.5">
+        <div className="font-semibold text-zinc-300 mb-1">Concurrency Properties</div>
         <p>
           · <strong>I/O-Bound Tasks:</strong> Asynchronous thread parking enables near-linear throughput scaling with worker thread density up to context-switching saturation.
         </p>

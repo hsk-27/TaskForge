@@ -75,18 +75,18 @@ All backend tests are located under `backend/src/test/java/com/taskforge/`:
 ### 6. `JobControllerIntegrationTest.java` (REST & Web Layer)
 - **Purpose:** End-to-end HTTP integration testing using Spring MockMvc and in-memory database.
 - **Key Assertions:**
-  - `POST /api/jobs`: Submits a job and receives HTTP 201 with populated UUID and `QUEUED` status.
-  - `POST /api/jobs/batch`: Submits 100 jobs in a single request and receives HTTP 200 with all job IDs.
-  - `GET /api/jobs/{id}`: Returns persisted job details with attempt history.
-  - `POST /api/jobs/{id}/cancel`: Successfully cancels a queued or running job.
-  - `POST /api/engine/settings`: Dynamically updates worker thread pool size and retry backoff.
+  - `POST /api/v1/jobs`: Submits a job and receives HTTP 201 with populated UUID and `QUEUED` status.
+  - `POST /api/v1/jobs/batch`: Submits batch workloads and receives HTTP 202 Accepted with all job IDs.
+  - `GET /api/v1/jobs/{id}`: Returns persisted job details with attempt history.
+  - `POST /api/v1/jobs/{id}/cancel`: Successfully cancels a queued or running job.
+  - `POST /api/v1/engine/settings`: Dynamically updates worker thread pool size and retry backoff.
   - Backpressure test: Flooding the queue beyond capacity triggers HTTP 429 (Too Many Requests).
 
 ---
 
 ## 3. How to Run Backend Tests
 
-Navigate to `taskforge/backend` in your terminal:
+Navigate to `TaskForge/backend` in your terminal:
 
 ```powershell
 # Run the entire backend test suite
@@ -101,23 +101,8 @@ mvn test -Dtest=JobControllerIntegrationTest -Dspring.profiles.active=local
 
 ### Expected Output Summary:
 ```text
-[INFO] Running com.taskforge.model.JobStatusTest
-[INFO] Tests run: 5, Failures: 0, Errors: 0, Skipped: 0
-[INFO] Running com.taskforge.engine.JobQueueTest
-[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
-[INFO] Running com.taskforge.engine.RetryPolicyTest
-[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
-[INFO] Running com.taskforge.handler.JobHandlerTest
-[INFO] Tests run: 4, Failures: 0, Errors: 0, Skipped: 0
-[INFO] Running com.taskforge.engine.ExecutionEngineConcurrencyTest
-[INFO] Tests run: 1, Failures: 0, Errors: 0, Skipped: 0
-[INFO] Running com.taskforge.controller.JobControllerIntegrationTest
-[INFO] Tests run: 3, Failures: 0, Errors: 0, Skipped: 0
-[INFO] ------------------------------------------------------------------------
-[INFO] BUILD SUCCESS
-[INFO] ------------------------------------------------------------------------
-[INFO] Total time: 02:10 min
-[INFO] Finished at: 2026-10-18T18:06:50+05:30
+Tests run: 63, Failures: 0, Errors: 0, Skipped: 0 (across 10 test classes)
+BUILD SUCCESS
 ```
 
 ---
@@ -137,14 +122,11 @@ Frontend tests are located under `frontend/src/test/`:
 
 ## 5. How to Run Frontend Tests
 
-Navigate to `taskforge/frontend` in your terminal:
+Navigate to `TaskForge/frontend` in your terminal:
 
 ```powershell
 # Run frontend unit tests with Vitest
-npm run test
-
-# Run Vitest in UI / watch mode
-npm run test -- --ui
+npm test -- --run
 
 # Verify complete TypeScript compilation and production bundle build
 npm run build
@@ -152,16 +134,6 @@ npm run build
 
 ### Expected Output Summary:
 ```text
- ✓ src/test/JobStatusBadge.test.tsx (6 tests) 142ms
-   ✓ JobStatusBadge > renders QUEUED badge with amber theme
-   ✓ JobStatusBadge > renders RUNNING badge with blue theme and active spinner
-   ✓ JobStatusBadge > renders RETRY_WAIT badge with purple theme
-   ✓ JobStatusBadge > renders SUCCEEDED badge with emerald theme
-   ✓ JobStatusBadge > renders FAILED badge with rose theme
-   ✓ JobStatusBadge > renders CANCELLED badge with slate theme
-
- Test Files  1 passed (1)
-      Tests  6 passed (6)
-   Start at  18:13:20
-   Duration  1.61s
+ Test Files  5 passed (5)
+      Tests  19 passed (19)
 ```

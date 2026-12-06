@@ -41,9 +41,9 @@ public class SimulatedIoJobHandler implements JobHandler {
                 if (payload.trim().startsWith("{")) {
                     JsonNode node = objectMapper.readTree(payload);
                     if (node.has("durationMs")) {
-                        durationMs = Math.min(5000, Math.max(10, node.get("durationMs").asInt(120)));
+                        durationMs = Math.min(10000, Math.max(10, node.get("durationMs").asInt(120)));
                     } else if (node.has("simulatedDurationMs")) {
-                        durationMs = Math.min(5000, Math.max(10, node.get("simulatedDurationMs").asInt(120)));
+                        durationMs = Math.min(10000, Math.max(10, node.get("simulatedDurationMs").asInt(120)));
                     }
                 }
             } catch (Exception ignored) {}

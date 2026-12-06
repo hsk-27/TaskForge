@@ -22,8 +22,8 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
   "idempotencyKey": "order-settle-txn-982314"
 }
 ```
-*Note: If `idempotencyKey` is provided and a job with this key already exists, the server atomically deduplicates the submission and returns the existing task (`200 OK`) without repeating execution side effects. If `delaySeconds > 0`, the job enters `RETRY_WAIT` status and transitions to `QUEUED` automatically once the scheduled execution timestamp is reached.*
-- **Response** (`201 Created` or `200 OK` on deduplication):
+*Note: If `idempotencyKey` is provided and a job with this key already exists, the server atomically deduplicates the submission and returns the existing task (`201 Created`) without repeating execution side effects. If `delaySeconds > 0`, the job enters `RETRY_WAIT` status and transitions to `QUEUED` automatically once the scheduled execution timestamp is reached.*
+- **Response** (`201 Created`):
 ```json
 {
   "id": "e30dcda7-5757-4148-8df0-7d6f51bfd0be",

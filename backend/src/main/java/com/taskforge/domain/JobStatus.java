@@ -29,8 +29,8 @@ public enum JobStatus {
     }
 
     public boolean canTransitionTo(JobStatus target) {
-        if (this == target) return true;
         if (this.isTerminal()) return false; // Terminal states cannot transition
+        if (this == target) return true;
 
         return switch (this) {
             case QUEUED -> target == RUNNING || target == CANCELLED || target == FAILED;

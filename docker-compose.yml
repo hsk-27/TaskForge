@@ -1,20 +1,20 @@
-version: '3.8'
-
 services:
   postgres:
     image: postgres:16-alpine
     container_name: taskforge-postgres
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     environment:
       POSTGRES_DB: ${DB_NAME:-taskforge}
-      POSTGRES_USER: ${DB_USER:-postgres}
-      POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres}
+      POSTGRES_USER: ${DB_USER:-taskforge_app}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env or environment before starting Docker Compose}
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${DB_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-postgres} -d ${DB_NAME:-taskforge}"]
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-taskforge_app} -d ${DB_NAME:-taskforge}"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -25,25 +25,34 @@ services:
       dockerfile: Dockerfile
     container_name: taskforge-backend
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy
     environment:
       SPRING_PROFILES_ACTIVE: postgres
-      DB_HOST: postgres
-      DB_PORT: 5432
+      DB_HOST: ${DB_HOST:-postgres}
+      DB_PORT: ${DB_PORT:-5432}
       DB_NAME: ${DB_NAME:-taskforge}
-      DB_USER: ${DB_USER:-postgres}
-      DB_PASSWORD: ${DB_PASSWORD:-postgres}
-      TASKFORGE_ENGINE_WORKER_COUNT: 4
-      TASKFORGE_ENGINE_QUEUE_CAPACITY: 100
+      DB_USER: ${DB_USER:-taskforge_app}
+      DB_PASSWORD: ${DB_PASSWORD:?Set DB_PASSWORD in .env or environment before starting Docker Compose}
+      DB_SSL_MODE: ${DB_SSL_MODE:-prefer}
+      SPRINGDOC_ENABLED: ${SPRINGDOC_ENABLED:-false}
+      MANAGEMENT_ENDPOINTS: ${MANAGEMENT_ENDPOINTS:-health}
+      HEALTH_SHOW_DETAILS: ${HEALTH_SHOW_DETAILS:-never}
+      TASKFORGE_ENGINE_WORKER_COUNT: ${TASKFORGE_ENGINE_WORKER_COUNT:-4}
+      TASKFORGE_ENGINE_QUEUE_CAPACITY: ${TASKFORGE_ENGINE_QUEUE_CAPACITY:-100}
+      TASKFORGE_ENGINE_MAX_ATTEMPTS: ${TASKFORGE_ENGINE_MAX_ATTEMPTS:-3}
+      TASKFORGE_ENGINE_BASE_BACKOFF_MS: ${TASKFORGE_ENGINE_BASE_BACKOFF_MS:-1000}
     ports:
-      - "8080:8080"
+      - "${SERVER_PORT:-8080}:8080"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://localhost:8080/actuator/health || exit 1"]
       interval: 10s
       timeout: 5s
       retries: 5
+      start_period: 25s
 
   frontend:
     build:
@@ -51,10 +60,13 @@ services:
       dockerfile: Dockerfile
     container_name: taskforge-frontend
     restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
-      - "3000:80"
+      - "${FRONTEND_PORT:-3000}:80"
 
 volumes:
   pgdata:

@@ -59,7 +59,7 @@ export const LiveWorkerView: React.FC<LiveWorkerViewProps> = ({ status, onScaleW
           </button>
           <span className="text-zinc-100 font-mono font-semibold px-2 text-xs">{currentCount} Nodes</span>
           <button
-            disabled={currentCount >= 16}
+            disabled={currentCount >= 32}
             onClick={() => onScaleWorkers(currentCount + 1)}
             className="w-7 h-7 flex items-center justify-center bg-zinc-900 hover:bg-zinc-800 text-zinc-200 border border-white/[0.08] rounded-md disabled:opacity-40 font-bold transition-colors"
             title="Scale up 1 worker"

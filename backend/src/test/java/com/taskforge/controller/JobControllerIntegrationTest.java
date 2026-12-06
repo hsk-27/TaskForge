@@ -17,8 +17,19 @@ import org.springframework.test.web.servlet.MockMvc;
 
 import static org.hamcrest.Matchers.*;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 @SpringBootTest
 @AutoConfigureMockMvc
@@ -271,5 +282,139 @@ class JobControllerIntegrationTest {
                 .andExpect(jsonPath("$.parentJob").doesNotExist())
                 .andExpect(jsonPath("$.downstreamJobs", hasSize(1)))
                 .andExpect(jsonPath("$.downstreamJobs[0].id").value(step2.getId()));
+    }
+
+    @Test
+    void testConcurrentIdempotencyKeyRace() throws Exception {
+        CreateJobRequest request = new CreateJobRequest(
+                "Concurrent Race Task", JobType.COMPUTE, 1, "{\"amount\":250}", 3, 0, "idem-concurrent-999");
+        String body = objectMapper.writeValueAsString(request);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch ready = new CountDownLatch(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Callable<String> submitTask = () -> {
+                ready.countDown();
+                start.await(5, TimeUnit.SECONDS);
+                String resp = mockMvc.perform(post("/api/v1/jobs")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(body))
+                        .andExpect(status().isCreated())
+                        .andReturn().getResponse().getContentAsString();
+                JsonNode node = objectMapper.readTree(resp);
+                return node.get("id").asText();
+            };
+
+            Future<String> f1 = executor.submit(submitTask);
+            Future<String> f2 = executor.submit(submitTask);
+            ready.await(5, TimeUnit.SECONDS);
+            start.countDown();
+
+            String id1 = f1.get(10, TimeUnit.SECONDS);
+            String id2 = f2.get(10, TimeUnit.SECONDS);
+            assertNotNull(id1);
+            assertEquals(id1, id2);
+            assertEquals(1, jobRepository.count());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void testCreateJobReturns429WhenQueueFull() throws Exception {
+        int originalCap = executionEngine.getQueue().size() + executionEngine.getQueue().remainingCapacity();
+        executionEngine.updateQueueCapacity(5);
+        try {
+            for (int i = 0; i < 5; i++) {
+                CreateJobRequest req = new CreateJobRequest("CapFill-" + i, JobType.SIMULATED_IO, 0, "{}", 1);
+                mockMvc.perform(post("/api/v1/jobs")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content(objectMapper.writeValueAsString(req)))
+                        .andExpect(status().isCreated());
+            }
+
+            CreateJobRequest overflow = new CreateJobRequest("OverflowTask", JobType.SIMULATED_IO, 0, "{}", 1);
+            mockMvc.perform(post("/api/v1/jobs")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(overflow)))
+                    .andExpect(status().isTooManyRequests())
+                    .andExpect(jsonPath("$.status").value(429));
+        } finally {
+            executionEngine.getQueue().clear();
+            executionEngine.updateQueueCapacity(originalCap);
+        }
+    }
+
+    @Test
+    void testBatchBackpressureCountsRejectedJobsAccurately() throws Exception {
+        int originalCap = executionEngine.getQueue().size() + executionEngine.getQueue().remainingCapacity();
+        executionEngine.updateQueueCapacity(5);
+        try {
+            BatchJobRequest batch = new BatchJobRequest(8, "bp-batch", JobType.SIMULATED_IO, 0, 0.0, 20, 1);
+            mockMvc.perform(post("/api/v1/jobs/batch")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(objectMapper.writeValueAsString(batch)))
+                    .andExpect(status().isAccepted())
+                    .andExpect(jsonPath("$.submittedCount").value(8))
+                    .andExpect(jsonPath("$.rejectedCount").value(3))
+                    .andExpect(jsonPath("$.jobIds", hasSize(8)))
+                    .andExpect(jsonPath("$.message", containsString("5 enqueued immediately")));
+
+            assertEquals(8, jobRepository.count());
+        } finally {
+            executionEngine.getQueue().clear();
+            executionEngine.updateQueueCapacity(originalCap);
+        }
+    }
+
+    @Test
+    void testUnknownJobSubresourcesReturn404() throws Exception {
+        mockMvc.perform(get("/api/v1/jobs/missing-id-xyz/attempts"))
+                .andExpect(status().isNotFound());
+        mockMvc.perform(get("/api/v1/jobs/missing-id-xyz/events"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void testSensitivePayloadFieldsAreRedactedInResponsesAndExports() throws Exception {
+        String rawPayload = "{\"limit\":2000,\"apiKey\":\"sk-secret1234567890abcdef\",\"dbUrl\":\"jdbc:postgresql://appuser:TopSecret99@db:5432/taskforge\"}";
+        CreateJobRequest request = new CreateJobRequest("Secret Audit Task", JobType.COMPUTE, 1, rawPayload, 2);
+
+        String createResp = mockMvc.perform(post("/api/v1/jobs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        org.junit.jupiter.api.Assertions.assertFalse(createResp.contains("sk-secret1234567890abcdef"));
+        org.junit.jupiter.api.Assertions.assertFalse(createResp.contains("TopSecret99"));
+        org.junit.jupiter.api.Assertions.assertTrue(createResp.contains("[REDACTED]"));
+        org.junit.jupiter.api.Assertions.assertTrue(createResp.contains("2000"));
+
+        String exportResp = mockMvc.perform(get("/api/v1/jobs/export"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        org.junit.jupiter.api.Assertions.assertFalse(exportResp.contains("sk-secret1234567890abcdef"));
+        org.junit.jupiter.api.Assertions.assertFalse(exportResp.contains("TopSecret99"));
+        org.junit.jupiter.api.Assertions.assertTrue(exportResp.contains("[REDACTED]"));
+    }
+
+    @Test
+    void testUnsupportedHttpMethodReturns405AndMalformedJsonIsSanitized() throws Exception {
+        mockMvc.perform(put("/api/v1/engine/settings")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"workerCount\":2}"))
+                .andExpect(status().isMethodNotAllowed());
+
+        String badJsonResp = mockMvc.perform(post("/api/v1/jobs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{invalid-json"))
+                .andExpect(status().isBadRequest())
+                .andReturn().getResponse().getContentAsString();
+
+        org.junit.jupiter.api.Assertions.assertFalse(badJsonResp.contains("com.fasterxml.jackson"));
+        org.junit.jupiter.api.Assertions.assertTrue(badJsonResp.contains("Malformed request payload"));
     }
 }

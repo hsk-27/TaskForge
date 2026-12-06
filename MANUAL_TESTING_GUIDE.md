@@ -31,7 +31,7 @@ npm run dev
 ### Test 1: Single Job Dispatch & Execution Lifecycle
 **Goal:** Verify standard job lifecycle (`QUEUED -> RUNNING -> SUCCEEDED`), execution duration tracking, and live SSE event stream.
 
-1. In the top navigation bar, click **"New Job"**.
+1. In the dashboard controls or header bar, click **"Ingest Job"**.
 2. Fill out the modal:
    - **Job Name:** `manual-test-compute-01`
    - **Workload Type:** `COMPUTE`
@@ -55,15 +55,15 @@ npm run dev
 ### Test 2: Priority Queue Preemption
 **Goal:** Prove that the bounded queue prioritizes high-priority jobs over lower-priority jobs regardless of submission order.
 
-1. In the header bar, click **"Pause Engine"** (turns amber `Engine: Paused`).
+1. In the header bar, click **"Pause Engine"** (turns amber **`Resume Ingestion`**).
 2. Dispatch a Low-Priority Job:
-   - Click **"New Job"**.
-   - Name: `low-pri-task`, Workload: `COMPUTE`, Priority: `1`. Click **Dispatch**.
+   - Click **"Ingest Job"**.
+   - Name: `low-pri-task`, Workload: `COMPUTE`, Priority: `1`. Click **Dispatch Job**.
 3. Dispatch a High-Priority Job:
-   - Click **"New Job"**.
-   - Name: `high-pri-task`, Workload: `COMPUTE`, Priority: `10`. Click **Dispatch**.
+   - Click **"Ingest Job"**.
+   - Name: `high-pri-task`, Workload: `COMPUTE`, Priority: `10`. Click **Dispatch Job**.
 4. In the **Job Explorer**, observe both jobs are waiting in `QUEUED`.
-5. Click **"Resume Engine"** in the header.
+5. Click **"Resume Ingestion"** in the header.
 6. **Observations to verify:**
    - In **Live Workers**, notice `high-pri-task` (Priority 10) is claimed and processed **first**, even though `low-pri-task` (Priority 1) was submitted earlier.
    - Once `high-pri-task` completes, workers pick up `low-pri-task`.
@@ -136,8 +136,8 @@ npm run dev
 ### Test 6: Exponential Backoff & Retry with Jitter
 **Goal:** Verify automated retries with backoff delay for transient faults.
 
-1. Navigate to the **"Failure Lab"** tab.
-2. Click **"Trigger Transient Network Flap (3 Retries)"**.
+1. Navigate to the **"Chaos & SLA Lab"** tab.
+2. Click **"Dispatch Self-Heal (15)"** (Scenario 4).
 3. Switch back to **Job Explorer** or watch the **Dashboard**:
    - Attempt 1 executes and fails.
    - Status changes to `RETRY_WAIT`.
@@ -155,10 +155,10 @@ npm run dev
 **Goal:** Verify the bounded queue rejects excess submissions when capacity is reached.
 
 1. In the header bar, click **"Pause Engine"**.
-2. Navigate to the **Failure Lab** tab.
-3. Click **"Trigger Queue Backpressure (Capacity Flood)"**.
+2. Navigate to the **Chaos & SLA Lab** tab.
+3. Click **"Saturate (120 Jobs)"** (Scenario 3).
 4. **Observations to verify:**
-   - The burst submits jobs up to queue capacity (default: 200).
+   - The burst submits jobs up to queue capacity (default: 100 in local/Compose).
    - Once capacity is exhausted, additional job submissions return HTTP `429 Too Many Requests`.
    - A warning banner or toast displays the queue rejection count.
    - The database and JVM remain responsive and do not crash with `OutOfMemoryError`.
@@ -198,9 +198,9 @@ npm run dev
 ### Test 10: Dynamic Worker Pool Scaling
 **Goal:** Verify increasing and decreasing worker threads at runtime without restart.
 
-1. In the top bar or **Live Workers** tab, locate the **Worker Threads** slider/selector.
-2. Currently running: `4` workers (`taskforge-worker-0` .. `taskforge-worker-3`).
-3. Scale workers up to `8`:
+1. In the **Worker Fleet** tab, locate the **Fleet Size** controls (or **Cluster Ingress & Capacity Tuning** in Chaos & SLA Lab).
+2. Default local config runs `2` workers (`taskforge-worker-0..1`; Docker Compose defaults to `4`).
+3. Scale workers up to `8` (pool supports `1` to `32`):
    - Click **Save** or submit.
    - Immediately, 4 new OS worker threads (`taskforge-worker-4` through `taskforge-worker-7`) appear in `IDLE` state.
 4. Scale workers down to `2`:

@@ -13,25 +13,34 @@ import com.taskforge.dto.response.JobResponse;
 import com.taskforge.engine.ExecutionEngine;
 import com.taskforge.event.JobEventPublisher;
 import com.taskforge.event.SseEventBroadcaster;
+import com.taskforge.exception.EngineShuttingDownException;
 import com.taskforge.exception.InvalidStateTransitionException;
 import com.taskforge.exception.JobNotFoundException;
 import com.taskforge.exception.QueueFullException;
 import com.taskforge.repository.JobAttemptRepository;
 import com.taskforge.repository.JobEventRepository;
 import com.taskforge.repository.JobRepository;
+import com.taskforge.security.SecretRedactor;
+import jakarta.persistence.criteria.Predicate;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.data.domain.Page;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @Service
@@ -44,6 +53,7 @@ public class JobService {
     private final ExecutionEngine executionEngine;
     private final JobEventPublisher eventPublisher;
     private final SseEventBroadcaster sseBroadcaster;
+    private final TransactionTemplate transactionTemplate;
 
     public JobService(
             JobRepository jobRepository,
@@ -51,7 +61,8 @@ public class JobService {
             JobEventRepository eventRepository,
             ExecutionEngine executionEngine,
             JobEventPublisher eventPublisher,
-            SseEventBroadcaster sseBroadcaster
+            SseEventBroadcaster sseBroadcaster,
+            PlatformTransactionManager transactionManager
     ) {
         this.jobRepository = jobRepository;
         this.attemptRepository = attemptRepository;
@@ -59,64 +70,93 @@ public class JobService {
         this.executionEngine = executionEngine;
         this.eventPublisher = eventPublisher;
         this.sseBroadcaster = sseBroadcaster;
+        this.transactionTemplate = new TransactionTemplate(transactionManager);
+        this.transactionTemplate.setPropagationBehavior(TransactionDefinition.PROPAGATION_REQUIRES_NEW);
     }
 
-    @Transactional
+    private record CreatedJobOutcome(JobResponse response, boolean shouldEnqueue) {}
+
     public JobResponse createJob(CreateJobRequest request) {
-        // Idempotency check: prevent duplicate submissions
-        if (request.idempotencyKey() != null && !request.idempotencyKey().isBlank()) {
-            String key = request.idempotencyKey().trim();
-            java.util.Optional<Job> existing = jobRepository.findByIdempotencyKey(key);
-            if (existing.isPresent()) {
-                Job dup = existing.get();
-                log.info("Job creation deduplicated via idempotency key [{}], returning existing job [{}]", key, dup.getId());
-                eventPublisher.publishEvent(dup, "JOB_DEDUPLICATED", "Submission deduplicated via idempotency key: " + key);
-                return JobResponse.fromEntity(dup);
-            }
-        }
+        String cleanKey = (request.idempotencyKey() != null && !request.idempotencyKey().isBlank())
+                ? request.idempotencyKey().trim()
+                : null;
 
-        Job job = new Job(
-                request.name(),
-                request.jobType(),
-                request.resolvedPriority(),
-                request.payload(),
-                request.resolvedMaxAttempts(),
-                request.idempotencyKey() != null && !request.idempotencyKey().isBlank() ? request.idempotencyKey().trim() : null
-        );
-
-        boolean isDelayed = request.resolvedDelaySeconds() > 0;
-        if (isDelayed) {
-            job.setStatus(JobStatus.RETRY_WAIT);
-            job.setScheduledExecutionAt(Instant.now().plusSeconds(request.resolvedDelaySeconds()));
-        }
-
-        job = jobRepository.save(job);
-
-        if (isDelayed) {
-            eventPublisher.publishEvent(job, "JOB_SCHEDULED",
-                    String.format("Job scheduled for delayed execution in %ds", request.resolvedDelaySeconds()));
-        } else {
-            eventPublisher.publishEvent(job, "JOB_SUBMITTED", "Job created and submitted to queue");
-
-            final String jobId = job.getId();
-            final int priority = job.getPriority();
-            // DBMS & Concurrency: Register a Post-Commit Hook.
-            // Why: If we enqueue into the in-memory buffer before the database transaction commits,
-            // an active worker thread might poll the queue and attempt to read the job from the DB
-            // before the INSERT statement has committed, causing a race condition (JobNotFoundException).
-            // afterCommit guarantees the database record is fully committed before workers can claim it!
-            if (TransactionSynchronizationManager.isSynchronizationActive()) {
-                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-                    @Override
-                    public void afterCommit() {
-                        try {
-                            executionEngine.enqueue(jobId, priority);
-                        } catch (QueueFullException qfe) {
-                            log.warn("Job {} persisted but rejected from immediate queue buffer (queue full)", jobId);
-                        }
+        CreatedJobOutcome outcome;
+        try {
+            outcome = transactionTemplate.execute(status -> {
+                if (cleanKey != null) {
+                    java.util.Optional<Job> existing = jobRepository.findByIdempotencyKey(cleanKey);
+                    if (existing.isPresent()) {
+                        Job dup = existing.get();
+                        log.info("Job creation deduplicated via idempotency key [{}], returning existing job [{}]", cleanKey, dup.getId());
+                        eventPublisher.publishEvent(dup, "JOB_DEDUPLICATED", "Submission deduplicated via idempotency key: " + cleanKey);
+                        return new CreatedJobOutcome(JobResponse.fromEntity(dup), false);
                     }
-                });
-            } else {
+                }
+
+                if (!executionEngine.isRunning()) {
+                    throw new EngineShuttingDownException("Execution Engine is not running or shutting down");
+                }
+
+                boolean isDelayed = request.resolvedDelaySeconds() > 0;
+                String sanitizedPayload = SecretRedactor.redactPayload(request.payload());
+                String parentId = executionEngine.extractDependsOnJobId(sanitizedPayload);
+                boolean hasParent = (parentId != null && !parentId.isBlank());
+                if (!isDelayed && !hasParent && executionEngine.getQueue().isFull()) {
+                    int cap = executionEngine.getQueue().getCapacity();
+                    throw new QueueFullException(
+                            "Execution queue capacity (" + cap + ") exceeded. Backpressure applied.", cap);
+                }
+
+                Job job = new Job(
+                        request.name(),
+                        request.jobType(),
+                        request.resolvedPriority(),
+                        sanitizedPayload,
+                        request.resolvedMaxAttempts(),
+                        cleanKey
+                );
+
+                if (isDelayed) {
+                    job.setStatus(JobStatus.RETRY_WAIT);
+                    job.setScheduledExecutionAt(Instant.now().plusSeconds(request.resolvedDelaySeconds()));
+                }
+
+                job = jobRepository.saveAndFlush(job);
+
+                if (isDelayed) {
+                    eventPublisher.publishEvent(job, "JOB_SCHEDULED",
+                            String.format("Job scheduled for delayed execution in %ds", request.resolvedDelaySeconds()));
+                    return new CreatedJobOutcome(JobResponse.fromEntity(job), false);
+                } else {
+                    eventPublisher.publishEvent(job, "JOB_SUBMITTED", "Job created and submitted to queue");
+                    return new CreatedJobOutcome(JobResponse.fromEntity(job), true);
+                }
+            });
+        } catch (DataIntegrityViolationException ex) {
+            if (cleanKey == null) {
+                throw ex;
+            }
+            JobResponse deduplicated = transactionTemplate.execute(status -> {
+                Job existing = jobRepository.findByIdempotencyKey(cleanKey)
+                        .orElseThrow(() -> ex);
+                log.info("Concurrent idempotency collision resolved for key [{}], returning job [{}]", cleanKey, existing.getId());
+                eventPublisher.publishEvent(existing, "JOB_DEDUPLICATED", "Concurrent submission deduplicated via idempotency key: " + cleanKey);
+                return JobResponse.fromEntity(existing);
+            });
+            return deduplicated;
+        }
+
+        if (outcome != null && outcome.shouldEnqueue()) {
+            final String jobId = outcome.response().id();
+            final int priority = outcome.response().priority();
+            Boolean ready = transactionTemplate.execute(status -> {
+                Job persisted = jobRepository.findById(jobId).orElse(null);
+                return persisted != null
+                        && persisted.getStatus() == JobStatus.QUEUED
+                        && executionEngine.isJobReadyToRun(persisted);
+            });
+            if (Boolean.TRUE.equals(ready)) {
                 try {
                     executionEngine.enqueue(jobId, priority);
                 } catch (QueueFullException qfe) {
@@ -125,16 +165,19 @@ public class JobService {
             }
         }
 
-        return JobResponse.fromEntity(job);
+        return outcome != null ? outcome.response() : null;
     }
 
     @Transactional
     public BatchJobResponse createBatch(BatchJobRequest request) {
+        if (!executionEngine.isRunning()) {
+            throw new EngineShuttingDownException("Execution Engine is not running or shutting down");
+        }
+
         int count = request.count();
         List<String> ids = new ArrayList<>(count);
         List<String> toEnqueue = new ArrayList<>(count);
         final int batchPriority = request.priority() != null ? request.priority() : 0;
-        int rejected = 0;
 
         JobType[] sampleTypes = JobType.values();
         String previousJobId = null;
@@ -142,17 +185,19 @@ public class JobService {
         for (int i = 1; i <= count; i++) {
             JobType type = request.jobType() != null ? request.jobType() : sampleTypes[i % sampleTypes.length];
             String name = request.resolvedIsSequential()
-                    ? String.format("%s-step%02d [%s]", request.resolvedPrefix(), i, type)
-                    : String.format("%s-%03d [%s]", request.resolvedPrefix(), i, type);
+                    ? String.format(Locale.ROOT, "%s-step%02d [%s]", request.resolvedPrefix(), i, type)
+                    : String.format(Locale.ROOT, "%s-%03d [%s]", request.resolvedPrefix(), i, type);
 
             String payload;
             if (request.resolvedIsSequential() && previousJobId != null) {
-                payload = String.format("{\"pipelineStep\":%d,\"dependsOnJobId\":\"%s\",\"durationMs\":%d,\"failureRate\":%.2f}",
+                payload = String.format(Locale.ROOT,
+                        "{\"pipelineStep\":%d,\"dependsOnJobId\":\"%s\",\"durationMs\":%d,\"failureRate\":%.2f}",
                         i, previousJobId, request.resolvedDurationMs(), request.resolvedFailureRate());
             } else {
                 payload = (request.payload() != null && !request.payload().isBlank())
-                        ? request.payload()
-                        : String.format("{\"batchIndex\":%d,\"durationMs\":%d,\"failureRate\":%.2f}",
+                        ? SecretRedactor.redactPayload(request.payload())
+                        : String.format(Locale.ROOT,
+                                "{\"batchIndex\":%d,\"durationMs\":%d,\"failureRate\":%.2f}",
                                 i, request.resolvedDurationMs(), request.resolvedFailureRate());
             }
 
@@ -179,6 +224,10 @@ public class JobService {
                             : "Batch job item #" + i + " submitted");
         }
 
+        int remainingCap = Math.max(0, executionEngine.getQueue().remainingCapacity());
+        int enqueuedImmediate = Math.min(toEnqueue.size(), remainingCap);
+        int backpressuredCount = toEnqueue.size() - enqueuedImmediate;
+
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
@@ -187,25 +236,31 @@ public class JobService {
                         try {
                             executionEngine.enqueue(id, batchPriority);
                         } catch (QueueFullException qfe) {
-                            // Queue capacity reached; periodic drain will feed it
+                            log.debug("Queue capacity reached during batch ingress; remaining tasks buffered for periodic drain.");
+                            break;
                         }
                     }
                 }
             });
         } else {
-            for (String id : toEnqueue) {
+            backpressuredCount = 0;
+            enqueuedImmediate = 0;
+            for (int idx = 0; idx < toEnqueue.size(); idx++) {
                 try {
-                    executionEngine.enqueue(id, batchPriority);
+                    executionEngine.enqueue(toEnqueue.get(idx), batchPriority);
+                    enqueuedImmediate++;
                 } catch (QueueFullException qfe) {
-                    rejected++;
+                    backpressuredCount = toEnqueue.size() - idx;
+                    break;
                 }
             }
         }
 
         String msg = request.resolvedIsSequential()
-                ? String.format("Submitted sequential workflow pipeline with %d steps", count)
-                : String.format("Submitted %d jobs to persistent storage", count);
-        return new BatchJobResponse(count, rejected, ids, msg);
+                ? String.format(Locale.ROOT, "Submitted sequential workflow pipeline with %d steps", count)
+                : String.format(Locale.ROOT, "Submitted %d jobs (%d enqueued immediately, %d buffered/backpressured)",
+                        count, enqueuedImmediate, backpressuredCount);
+        return new BatchJobResponse(count, backpressuredCount, ids, msg);
     }
 
     private static final java.util.regex.Pattern PIPELINE_STEP_PATTERN =
@@ -227,7 +282,9 @@ public class JobService {
         Job job = jobRepository.findById(id).orElseThrow(() -> new JobNotFoundException(id));
         String parentId = executionEngine.extractDependsOnJobId(job.getPayload());
         Job parent = (parentId != null && !parentId.isBlank()) ? jobRepository.findById(parentId).orElse(null) : null;
-        List<Job> dependents = jobRepository.findDependentJobs(id);
+        List<Job> dependents = jobRepository.findDependentJobs(id).stream()
+                .filter(dep -> id.equals(executionEngine.extractDependsOnJobId(dep.getPayload())))
+                .toList();
         Integer pipelineStep = extractPipelineStep(job.getPayload());
 
         return new JobDagResponse(
@@ -246,12 +303,31 @@ public class JobService {
 
     @Transactional(readOnly = true)
     public Page<JobResponse> listJobs(JobStatus status, JobType jobType, String query, Pageable pageable) {
-        return jobRepository.findFiltered(status, jobType, query, pageable)
-                .map(JobResponse::fromEntity);
+        Specification<Job> spec = (root, criteriaQuery, cb) -> {
+            List<Predicate> predicates = new ArrayList<>();
+            if (status != null) {
+                predicates.add(cb.equal(root.get("status"), status));
+            }
+            if (jobType != null) {
+                predicates.add(cb.equal(root.get("jobType"), jobType));
+            }
+            if (query != null && !query.isBlank()) {
+                String pattern = "%" + query.trim().toLowerCase(Locale.ROOT) + "%";
+                predicates.add(cb.or(
+                        cb.like(cb.lower(root.get("name")), pattern),
+                        cb.like(cb.lower(root.get("id")), pattern)
+                ));
+            }
+            return cb.and(predicates.toArray(Predicate[]::new));
+        };
+        return jobRepository.findAll(spec, pageable).map(JobResponse::fromEntity);
     }
 
     @Transactional(readOnly = true)
     public List<JobAttemptResponse> getAttempts(String jobId) {
+        if (!jobRepository.existsById(jobId)) {
+            throw new JobNotFoundException(jobId);
+        }
         return attemptRepository.findByJobIdOrderByAttemptNumberAsc(jobId).stream()
                 .map(JobAttemptResponse::fromEntity)
                 .toList();
@@ -259,6 +335,9 @@ public class JobService {
 
     @Transactional(readOnly = true)
     public List<JobEventResponse> getEvents(String jobId) {
+        if (!jobRepository.existsById(jobId)) {
+            throw new JobNotFoundException(jobId);
+        }
         return eventRepository.findByJobIdOrderByCreatedAtDesc(jobId).stream()
                 .map(JobEventResponse::fromEntity)
                 .toList();
@@ -418,8 +497,12 @@ public class JobService {
         for (Job job : allJobs) {
             Map<String, Object> jobData = new LinkedHashMap<>();
             jobData.put("job", JobResponse.fromEntity(job));
-            jobData.put("attempts", attemptRepository.findByJobIdOrderByAttemptNumberAsc(job.getId()));
-            jobData.put("events", eventRepository.findByJobIdOrderByCreatedAtAsc(job.getId()));
+            jobData.put("attempts", attemptRepository.findByJobIdOrderByAttemptNumberAsc(job.getId()).stream()
+                    .map(JobAttemptResponse::fromEntity)
+                    .toList());
+            jobData.put("events", eventRepository.findByJobIdOrderByCreatedAtAsc(job.getId()).stream()
+                    .map(JobEventResponse::fromEntity)
+                    .toList());
             exportedJobs.add(jobData);
         }
         report.put("jobs", exportedJobs);

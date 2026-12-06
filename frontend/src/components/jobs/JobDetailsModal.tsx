@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { AlertTriangle, ArrowRight, Clock, Download, GitFork, History, ShieldCheck, X } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { AlertTriangle, ArrowRight, Clock, Download, GitFork, History, RefreshCw, ShieldCheck, X } from 'lucide-react';
 import { Job, JobAttempt, JobDagInfo, JobEvent } from '../../types';
 import { api } from '../../api/client';
 import { StatusBadge } from '../common/StatusBadge';
@@ -7,41 +7,58 @@ import { StatusBadge } from '../common/StatusBadge';
 interface JobDetailsModalProps {
   job: Job | null;
   onClose: () => void;
-  onRetry: (id: string) => void;
-  onCancel: (id: string) => void;
+  onRetry: (id: string) => void | Promise<void>;
+  onCancel: (id: string) => void | Promise<void>;
   onSelectJob?: (job: Job) => void;
 }
 
 export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
-  job,
+  job: initialJob,
   onClose,
   onRetry,
   onCancel,
   onSelectJob,
 }) => {
+  const [liveJob, setLiveJob] = useState<Job | null>(initialJob);
   const [attempts, setAttempts] = useState<JobAttempt[]>([]);
   const [events, setEvents] = useState<JobEvent[]>([]);
   const [dagInfo, setDagInfo] = useState<JobDagInfo | null>(null);
   const [loading, setLoading] = useState(false);
+  const [detailsError, setDetailsError] = useState<string | null>(null);
+  const [actionBusy, setActionBusy] = useState(false);
+
+  const jobId = initialJob?.id;
+
+  const refreshDetails = useCallback(async () => {
+    if (!jobId) return;
+    setLoading(true);
+    setDetailsError(null);
+    try {
+      const [freshJob, attemptsData, eventsData, dagData] = await Promise.all([
+        api.getJob(jobId).catch(() => null),
+        api.getAttempts(jobId),
+        api.getEvents(jobId),
+        api.getJobDag(jobId).catch(() => null),
+      ]);
+      if (freshJob) setLiveJob(freshJob);
+      setAttempts(attemptsData);
+      setEvents(eventsData);
+      setDagInfo(dagData);
+    } catch (err: any) {
+      setDetailsError(err?.message || 'Failed to load job details');
+    } finally {
+      setLoading(false);
+    }
+  }, [jobId]);
 
   useEffect(() => {
-    if (job) {
-      setLoading(true);
-      Promise.all([
-        api.getAttempts(job.id),
-        api.getEvents(job.id),
-        api.getJobDag(job.id).catch(() => null),
-      ])
-        .then(([attemptsData, eventsData, dagData]) => {
-          setAttempts(attemptsData);
-          setEvents(eventsData);
-          setDagInfo(dagData);
-        })
-        .catch((err) => console.error('Failed to load job details:', err))
-        .finally(() => setLoading(false));
+    setLiveJob(initialJob);
+    if (initialJob) {
+      refreshDetails();
     }
-  }, [job]);
+  }, [initialJob, refreshDetails]);
 
+  const job = liveJob ?? initialJob;
   if (!job) return null;
 
   const handleExportTrace = () => {
@@ -96,6 +113,15 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
           </div>
           <div className="flex items-center gap-2">
             <button
+              onClick={refreshDetails}
+              disabled={loading}
+              title="Refresh live job status and trace"
+              className="p-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-white/[0.08] transition-colors flex items-center gap-1.5 text-xs px-2 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Refresh</span>
+            </button>
+            <button
               onClick={handleExportTrace}
               title="Download diagnostic trace JSON"
               className="p-1.5 rounded-md bg-zinc-900 hover:bg-zinc-800 text-zinc-400 hover:text-zinc-200 border border-white/[0.08] transition-colors flex items-center gap-1.5 text-xs px-2"
@@ -114,6 +140,11 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
 
         {/* Modal Body */}
         <div className="p-5 overflow-y-auto space-y-5 flex-1 text-xs">
+          {detailsError && (
+            <div className="p-2.5 bg-rose-500/10 border border-rose-500/30 rounded-md text-rose-300 text-xs font-mono">
+              {detailsError}
+            </div>
+          )}
           {/* Metadata Grid */}
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3 p-3.5 bg-[#16171b] border border-white/[0.05] rounded-lg text-xs">
             <div>
@@ -361,16 +392,32 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
           <div className="flex items-center gap-2">
             {(job.status === 'QUEUED' || job.status === 'RUNNING' || job.status === 'RETRY_WAIT') && (
               <button
-                onClick={() => onCancel(job.id)}
-                className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-medium text-xs rounded-md transition-colors shadow-sm"
+                disabled={actionBusy}
+                onClick={async () => {
+                  setActionBusy(true);
+                  try {
+                    await onCancel(job.id);
+                  } finally {
+                    setActionBusy(false);
+                  }
+                }}
+                className="px-3 py-1.5 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 font-medium text-xs rounded-md transition-colors shadow-sm disabled:opacity-50"
               >
                 {job.status === 'RUNNING' ? 'Interrupt Worker' : 'Cancel Task'}
               </button>
             )}
             {(job.status === 'FAILED' || job.status === 'CANCELLED') && (
               <button
-                onClick={() => onRetry(job.id)}
-                className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 font-medium text-xs rounded-md transition-colors shadow-sm"
+                disabled={actionBusy}
+                onClick={async () => {
+                  setActionBusy(true);
+                  try {
+                    await onRetry(job.id);
+                  } finally {
+                    setActionBusy(false);
+                  }
+                }}
+                className="px-3 py-1.5 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 font-medium text-xs rounded-md transition-colors shadow-sm disabled:opacity-50"
               >
                 Retry Task
               </button>

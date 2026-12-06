@@ -11,7 +11,7 @@ import { BatchSubmitModal } from './components/jobs/BatchSubmitModal';
 import { CommandPaletteModal } from './components/common/CommandPaletteModal';
 import { ChatbotDrawer } from './components/assistant/ChatbotDrawer';
 import { ChatbotTrigger } from './components/assistant/ChatbotTrigger';
-import { EngineMetrics, EngineStatus, Job, JobEvent, PaginatedResponse } from './types';
+import { BatchJobResponse, EngineMetrics, EngineStatus, Job, JobEvent, PaginatedResponse } from './types';
 import { api } from './api/client';
 import { audioTelemetry } from './utils/audio';
 
@@ -29,6 +29,19 @@ export const App: React.FC = () => {
   });
   const [sseConnected, setSseConnected] = useState(false);
   const [jobsLoading, setJobsLoading] = useState(false);
+  const [toast, setToast] = useState<{ text: string; tone: 'info' | 'success' | 'error' } | null>(null);
+  const toastTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const notify = useCallback((text: string, tone: 'info' | 'success' | 'error' = 'info') => {
+    setToast({ text, tone });
+    if (toastTimerRef.current) {
+      clearTimeout(toastTimerRef.current);
+    }
+    toastTimerRef.current = setTimeout(() => {
+      toastTimerRef.current = null;
+      setToast(null);
+    }, 4500);
+  }, []);
 
   // Filters for Jobs tab
   const [statusFilter, setStatusFilter] = useState<string | undefined>();
@@ -140,6 +153,9 @@ export const App: React.FC = () => {
       },
       () => {
         setSseConnected(true);
+        api.getRecentEvents().then(setEvents).catch(() => {});
+        refreshTelemetry();
+        refreshJobs();
       },
       // Real-time progress updates handler
       (progress) => {
@@ -157,6 +173,9 @@ export const App: React.FC = () => {
           });
           return { ...prev, workers: updatedWorkers };
         });
+      },
+      () => {
+        setSseConnected(true);
       }
     );
 
@@ -166,8 +185,12 @@ export const App: React.FC = () => {
         clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
       }
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
     };
-  }, [scheduleThrottledRefresh]);
+  }, [scheduleThrottledRefresh, refreshTelemetry, refreshJobs]);
 
   // Handlers
   const handleTogglePause = async () => {
@@ -175,12 +198,14 @@ export const App: React.FC = () => {
       if (status?.isPaused) {
         const res = await api.resumeEngine();
         setStatus(res);
+        notify('Execution engine resumed', 'success');
       } else {
         const res = await api.pauseEngine();
         setStatus(res);
+        notify('Execution engine paused', 'info');
       }
     } catch (err: any) {
-      alert(`Error toggling engine: ${err.message}`);
+      notify(`Error toggling engine: ${err.message}`, 'error');
     }
   };
 
@@ -189,8 +214,9 @@ export const App: React.FC = () => {
       const current = status?.ecoMode ?? true;
       const res = await api.toggleEcoMode(!current);
       setStatus(res);
+      notify(`Eco-Mode ${res.ecoMode ? 'enabled' : 'disabled'}`, 'info');
     } catch (err: any) {
-      alert(`Error toggling Eco-Mode: ${err.message}`);
+      notify(`Error toggling Eco-Mode: ${err.message}`, 'error');
     }
   };
 
@@ -199,53 +225,91 @@ export const App: React.FC = () => {
     audioTelemetry.burstSubmitted();
     refreshJobs();
     refreshTelemetry();
+    notify('Job submitted to execution queue', 'success');
   };
 
-  const handleBatchSubmit = async (batchData: any) => {
-    await api.createBatch(batchData);
+  const handleBatchSubmit = async (batchData: any): Promise<BatchJobResponse> => {
+    const res = await api.createBatch(batchData);
     audioTelemetry.burstSubmitted();
     refreshJobs();
     refreshTelemetry();
+    if (res.rejectedCount > 0) {
+      notify(res.message, 'info');
+    } else {
+      notify(res.message, 'success');
+    }
+    return res;
   };
 
   const handleCancelJob = async (id: string) => {
-    await api.cancelJob(id);
-    refreshJobs();
-    refreshTelemetry();
+    try {
+      await api.cancelJob(id);
+      refreshJobs();
+      refreshTelemetry();
+      notify('Job cancellation requested', 'info');
+    } catch (err: any) {
+      notify(`Failed to cancel job: ${err.message}`, 'error');
+      throw err;
+    }
   };
 
   const handleRetryJob = async (id: string) => {
-    await api.retryJob(id);
-    refreshJobs();
-    refreshTelemetry();
+    try {
+      await api.retryJob(id);
+      refreshJobs();
+      refreshTelemetry();
+      notify('Job re-queued for execution', 'success');
+    } catch (err: any) {
+      notify(`Failed to retry job: ${err.message}`, 'error');
+      throw err;
+    }
   };
 
   const handleClearData = async () => {
-    await api.clearData();
-    refreshJobs();
-    refreshTelemetry();
-    setEvents([]);
+    if (!window.confirm('Clear all jobs, execution attempts, and event logs? This action cannot be undone.')) {
+      return;
+    }
+    try {
+      await api.clearData();
+      refreshJobs();
+      refreshTelemetry();
+      setEvents([]);
+      notify('Workspace jobs and telemetry cleared', 'info');
+    } catch (err: any) {
+      notify(`Failed to clear data: ${err.message}`, 'error');
+    }
   };
 
   const handleScaleWorkers = async (newCount: number) => {
-    const res = await api.updateEngineSettings({ workerCount: newCount });
-    setStatus(res);
+    try {
+      const res = await api.updateEngineSettings({ workerCount: newCount });
+      setStatus(res);
+      notify(`Worker pool adjusted to ${res.workerCount} thread(s)`, 'success');
+    } catch (err: any) {
+      notify(`Failed to scale workers: ${err.message}`, 'error');
+    }
   };
 
   const handleUpdateSettings = async (settings: any) => {
-    const res = await api.updateEngineSettings(settings);
-    setStatus(res);
+    try {
+      const res = await api.updateEngineSettings(settings);
+      setStatus(res);
+      notify('Engine settings updated', 'success');
+    } catch (err: any) {
+      notify(`Failed to update settings: ${err.message}`, 'error');
+      throw err;
+    }
   };
 
   const handleReplayDlq = async () => {
     try {
       const res = await api.replayDlq();
       audioTelemetry.burstSubmitted();
-      alert(`DLQ REPLAY: ${res.replayedCount} jobs re-entered execution queue`);
+      notify(`DLQ Replay: ${res.replayedCount} jobs re-entered execution queue`, 'success');
       refreshJobs();
       refreshTelemetry();
     } catch (err: any) {
-      alert(`Error replaying DLQ: ${err.message}`);
+      notify(`Error replaying DLQ: ${err.message}`, 'error');
     }
   };
 
@@ -257,10 +321,13 @@ export const App: React.FC = () => {
       const a = document.createElement('a');
       a.href = url;
       a.download = `taskforge-diagnostics-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+      document.body.appendChild(a);
       a.click();
+      document.body.removeChild(a);
       URL.revokeObjectURL(url);
+      notify('Diagnostic snapshot downloaded', 'success');
     } catch (err: any) {
-      alert(`Export error: ${err.message}`);
+      notify(`Export error: ${err.message}`, 'error');
     }
   };
 
@@ -272,7 +339,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#0b0f17] text-slate-100 font-sans">
+    <div className="min-h-screen flex flex-col bg-[#08090a] text-zinc-100 font-sans">
       <Header
         status={status}
         sseConnected={sseConnected}
@@ -283,16 +350,40 @@ export const App: React.FC = () => {
         onOpenChat={() => setIsChatOpen(true)}
       />
 
-      <div className="flex flex-1 overflow-hidden">
+      {toast && (
+        <div
+          role="status"
+          className={`fixed top-14 right-5 z-50 px-3.5 py-2 rounded-md border text-xs font-medium shadow-xl backdrop-blur-sm transition-all flex items-center gap-2 ${
+            toast.tone === 'error'
+              ? 'bg-rose-950/90 border-rose-500/40 text-rose-200'
+              : toast.tone === 'success'
+                ? 'bg-emerald-950/90 border-emerald-500/40 text-emerald-200'
+                : 'bg-[#121316]/95 border-indigo-500/40 text-zinc-100'
+          }`}
+        >
+          <span>{toast.text}</span>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            className="text-zinc-400 hover:text-zinc-200 ml-1"
+            aria-label="Dismiss notification"
+          >
+            &times;
+          </button>
+        </div>
+      )}
+
+      <div className="flex flex-1 flex-col md:flex-row overflow-hidden">
         <Sidebar activeTab={activeTab} onSelectTab={setActiveTab} />
 
-        <main className="flex-1 overflow-y-auto p-5 bg-[#0b0f17]">
+        <main className="flex-1 overflow-y-auto p-5 bg-[#08090a]">
           <div className="max-w-7xl mx-auto">
             {activeTab === 'dashboard' && (
               <DashboardView
                 metrics={metrics}
                 status={status}
                 events={events}
+                sseConnected={sseConnected}
                 onRefresh={() => {
                   refreshTelemetry();
                   refreshJobs();
@@ -300,6 +391,7 @@ export const App: React.FC = () => {
                 onOpenCreateModal={() => setIsCreateOpen(true)}
                 onOpenBatchModal={() => setIsBatchOpen(true)}
                 onBatchSubmit={handleBatchSubmit}
+                onNotify={notify}
               />
             )}
 
@@ -312,6 +404,11 @@ export const App: React.FC = () => {
                 searchQuery={searchQuery}
                 currentPage={currentPage}
                 onFilterChange={handleFilterChange}
+                onRefresh={() => {
+                  refreshTelemetry();
+                  refreshJobs();
+                }}
+                onNotify={notify}
                 onCreateJob={handleCreateJob}
                 onBatchSubmit={handleBatchSubmit}
                 onCancelJob={handleCancelJob}
@@ -333,6 +430,10 @@ export const App: React.FC = () => {
                 onUpdateSettings={handleUpdateSettings}
                 onTogglePause={handleTogglePause}
                 onClearData={handleClearData}
+                onRefresh={() => {
+                  refreshTelemetry();
+                  refreshJobs();
+                }}
               />
             )}
 
@@ -349,7 +450,9 @@ export const App: React.FC = () => {
       <BatchSubmitModal
         isOpen={isBatchOpen}
         onClose={() => setIsBatchOpen(false)}
-        onSubmit={handleBatchSubmit}
+        onSubmit={async (batch) => {
+          await handleBatchSubmit(batch);
+        }}
       />
       <CommandPaletteModal
         isOpen={isCommandPaletteOpen}
@@ -363,7 +466,7 @@ export const App: React.FC = () => {
             simulatedDurationMs: 80,
             maxAttempts: 3,
             isSequential,
-          });
+          }).catch((err: any) => notify(`Batch dispatch error: ${err.message}`, 'error'));
         }}
         onTogglePause={handleTogglePause}
         onToggleEco={handleToggleEcoMode}

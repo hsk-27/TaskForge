@@ -4,6 +4,7 @@ import com.taskforge.domain.Job;
 import com.taskforge.domain.JobEvent;
 import com.taskforge.domain.JobStatus;
 import com.taskforge.repository.JobEventRepository;
+import com.taskforge.security.SecretRedactor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -23,7 +24,8 @@ public class JobEventPublisher {
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void publishEvent(String jobId, String jobName, String eventType, JobStatus status, String message, String workerId) {
-        JobEvent event = new JobEvent(jobId, eventType, message, workerId);
+        String sanitizedMessage = SecretRedactor.redactText(message);
+        JobEvent event = new JobEvent(jobId, eventType, sanitizedMessage, workerId);
         eventRepository.save(event);
 
         JobLifecycleEvent lifecycleEvent = new JobLifecycleEvent(
@@ -31,7 +33,7 @@ public class JobEventPublisher {
                 jobName,
                 eventType,
                 status,
-                message,
+                sanitizedMessage,
                 workerId,
                 Instant.now()
         );

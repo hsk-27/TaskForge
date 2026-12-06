@@ -11,6 +11,7 @@ import com.taskforge.dto.response.EngineMetricsResponse;
 import com.taskforge.engine.ExecutionEngine;
 import com.taskforge.metrics.MetricsService;
 import com.taskforge.repository.JobRepository;
+import com.taskforge.security.SecretRedactor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
@@ -117,6 +118,16 @@ public class AssistantService {
     }
 
     private boolean isActionIntent(String msg) {
+        if (msg.contains("?")
+                || msg.startsWith("how ")
+                || msg.startsWith("what ")
+                || msg.startsWith("why ")
+                || msg.startsWith("explain ")
+                || msg.startsWith("show me")
+                || msg.contains("schema")
+                || msg.contains("curl")) {
+            return false;
+        }
         return msg.contains("submit") || msg.contains("launch") || msg.contains("start batch") ||
                 msg.contains("replay dlq") || msg.contains("retry failed") ||
                 msg.contains("cancel all") || msg.contains("cancel pending") ||
@@ -133,11 +144,14 @@ public class AssistantService {
                 BatchJobRequest batch = new BatchJobRequest(5, "assistant-demo", JobType.COMPUTE, 1, 0.0, 150, 3, null, false);
                 BatchJobResponse res = jobService.createBatch(batch);
                 reply.append("### Action Executed: 5 Sample Compute Jobs Dispatched\n\n")
-                        .append("Successfully enqueued **5 compute tasks** (`assistant-demo-001..005`) into the bounded execution buffer.\n")
+                        .append("Successfully submitted **5 compute tasks** (`assistant-demo-001..005`) into TaskForge.\n")
                         .append("- **Initial Priority:** 1\n")
                         .append("- **Max Attempts:** 3\n")
-                        .append("- **Enqueued Count:** ").append(res.submittedCount()).append("\n\n")
-                        .append("Watch the worker threads pick them up live in the **Live Workers** tab.");
+                        .append("- **Submitted Count:** ").append(res.submittedCount()).append("\n");
+                if (res.rejectedCount() > 0) {
+                    reply.append("- **Buffered (Queue Backpressure):** ").append(res.rejectedCount()).append("\n");
+                }
+                reply.append("\nWatch the worker threads pick them up live in the **Live Workers** tab.");
             }
             case "REPLAY_DLQ" -> {
                 int count = jobService.replayDlq();
@@ -219,7 +233,7 @@ public class AssistantService {
                     .append("  1. **Phase 1 Short Tx (~2ms):** `claimJob()` transitions state to `RUNNING`, records start timestamp, and **commits immediately**, releasing the DB connection back to the HikariCP pool.\n")
                     .append("  2. **Out-of-Tx Execution:** Heavy CPU or I/O workloads execute **completely outside** any database transaction.\n")
                     .append("  3. **Phase 2 Short Tx (~2ms):** `recordSuccess()` or `recordFailure()` opens a second transaction to persist terminal state.\n\n")
-                    .append("**Source Reference:** `ExecutionEngine.java` lines 268-340.");
+                    .append("**Source Reference:** `ExecutionEngine.java` (`claimJob`, `processJob`, `recordSuccess`/`recordFailure`).");
         } else if (msg.contains("backoff") || msg.contains("jitter") || msg.contains("thundering herd") || msg.contains("retry")) {
             reply.append("### Reliability Engineering: Exponential Backoff & Jitter\n\n")
                     .append("**Thundering Herd Mitigation:**\n\n")
@@ -314,7 +328,7 @@ public class AssistantService {
             } else {
                 reply.append("Found **").append(failedJobs).append("** failed tasks. Top root causes recorded:\n\n");
                 for (Object[] r : topReasons) {
-                    reply.append("- `").append(r[0]).append("`: **").append(r[1]).append(" occurrences**\n");
+                    reply.append("- `").append(SecretRedactor.redactText(String.valueOf(r[0]))).append("`: **").append(r[1]).append(" occurrences**\n");
                 }
                 reply.append("\nYou can replay these jobs back into the execution queue once upstream systems have recovered.");
                 actions.add(new ChatAction("REPLAY_DLQ", "Replay DLQ", "Replay failed jobs", "/api/v1/jobs/dlq/replay", "POST"));
@@ -353,9 +367,12 @@ public class AssistantService {
             reply.append("### REST API Reference (Base: `/api/v1`)\n\n")
                     .append("| Method | Endpoint | Description |\n")
                     .append("|---|---|---|\n")
-                    .append("| `POST` | `/jobs` | Create single job (`delaySeconds` supported) |\n")
+                    .append("| `POST` | `/jobs` | Create single job (`delaySeconds` & `idempotencyKey` supported) |\n")
                     .append("| `POST` | `/jobs/batch` | High-throughput batch dispatch (202 Accepted) |\n")
                     .append("| `GET` | `/jobs` | Paginated search, sorting, and status filtering |\n")
+                    .append("| `GET` | `/jobs/{id}/dag` | Inspect upstream parent and downstream dependent pipeline nodes |\n")
+                    .append("| `GET` | `/jobs/dlq` | Inspect permanently failed Dead Letter Queue jobs |\n")
+                    .append("| `POST` | `/jobs/dlq/replay` | Replay all DLQ jobs back into the queue |\n")
                     .append("| `POST` | `/jobs/{id}/retry` | Manually requeue failed/cancelled job |\n")
                     .append("| `POST` | `/jobs/bulk/cancel` | Cancel all pending queued and delayed jobs |\n")
                     .append("| `DELETE`| `/jobs/bulk/terminal` | Bulk purge terminal records with cascade |\n")
@@ -365,7 +382,7 @@ public class AssistantService {
                     .append("```bash\n")
                     .append("curl -X POST http://localhost:8080/api/v1/jobs \\\n")
                     .append("  -H \"Content-Type: application/json\" \\\n")
-                    .append("  -d '{\"name\":\"Prime Calculation\",\"jobType\":\"COMPUTE\",\"priority\":5,\"maxAttempts\":3}'\n")
+                    .append("  -d '{\"name\":\"Prime Calculation\",\"jobType\":\"COMPUTE\",\"priority\":5,\"maxAttempts\":3,\"idempotencyKey\":\"prime-run-01\"}'\n")
                     .append("```");
         } else if (msg.contains("payload") || msg.contains("json") || msg.contains("schema")) {
             reply.append("### Job Request Schemas\n\n")
@@ -376,6 +393,7 @@ public class AssistantService {
                     .append("  \"jobType\": \"DATA_PROCESSING\",\n")
                     .append("  \"priority\": 2,\n")
                     .append("  \"delaySeconds\": 0,\n")
+                    .append("  \"idempotencyKey\": \"etl-ingest-2026-01\",\n")
                     .append("  \"payload\": \"{\\\"records\\\": 50000}\",\n")
                     .append("  \"maxAttempts\": 3\n")
                     .append("}\n")
@@ -386,7 +404,7 @@ public class AssistantService {
                     .append("  \"count\": 50,\n")
                     .append("  \"prefix\": \"burst-test\",\n")
                     .append("  \"jobType\": \"SIMULATED_IO\",\n")
-                    .append("  \"durationMs\": 100,\n")
+                    .append("  \"simulatedDurationMs\": 100,\n")
                     .append("  \"failureRate\": 0.15,\n")
                     .append("  \"isSequential\": false\n")
                     .append("}\n")
@@ -451,7 +469,7 @@ public class AssistantService {
                     .append("Imagine a busy **restaurant kitchen**:\n\n")
                     .append("1. **Customers ordering food (You / API):** When customers order 50 meals at once, the cashiers can't cook the food immediately. They write order tickets.\n")
                     .append("2. **The Order Ticket Rack (`JobQueue`):** The tickets sit in a line. The rack can only hold 100 tickets. If it gets full, the restaurant politely asks new customers to wait (that's **backpressure**).\n")
-                    .append("3. **The Chefs (`Worker Threads`):** There are 4 chefs working at the stoves. Each chef takes one order ticket at a time, cooks it, marks it finished, and takes the next ticket.\n")
+                    .append("3. **The Chefs (`Worker Threads`):** There are ").append(snapshot.get("totalWorkers")).append(" chefs working at the stoves. Each chef takes one order ticket at a time, cooks it, marks it finished, and takes the next ticket.\n")
                     .append("4. **Spilled Soup (`Automatic Retry`):** If a chef accidentally drops a soup, they don't give up. They wait a moment and re-cook it up to 3 times before finally discarding the ticket to the **Dead Letter Bin**.\n\n")
                     .append("TaskForge does this for computers: it takes heavy tasks, lines them up safely, and uses background workers so your computer never freezes!");
             actions.add(new ChatAction("SUBMIT_SAMPLE", "Try Cooking 5 Orders", "Launch 5 test tasks", "/api/v1/jobs/batch", "POST"));

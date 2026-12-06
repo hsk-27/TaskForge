@@ -38,11 +38,19 @@ data/
 
 # Environment & Sensitive Files
 .env
-.env.local
-.env.*.local
+.env.*
+**/.env
+**/.env.*
+!.env.example
 *.pem
 *.key
 *.p12
+*.jks
+*.keystore
+*.truststore
+*.crt
+secrets/
+**/secrets/
 
 # IDEs & Editor Configuration
 .idea/

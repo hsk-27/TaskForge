@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X, Play } from 'lucide-react';
 import { JobType } from '../../types';
 
@@ -27,6 +27,20 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({ isOpen, onClose,
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (isOpen) {
+      setName('');
+      setJobType('COMPUTE');
+      setPriority(0);
+      setMaxAttempts(3);
+      setDelaySeconds(0);
+      setIdempotencyKey('');
+      setPayload('{"limit": 5000}');
+      setError(null);
+      setSubmitting(false);
+    }
+  }, [isOpen]);
+
   if (!isOpen) return null;
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -35,15 +49,24 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({ isOpen, onClose,
       setError('Task name is required');
       return;
     }
+    const trimmedPayload = payload.trim();
+    if (trimmedPayload) {
+      try {
+        JSON.parse(trimmedPayload);
+      } catch {
+        setError('Payload must be valid JSON');
+        return;
+      }
+    }
     setError(null);
     setSubmitting(true);
     try {
       await onSubmit({
-        name,
+        name: name.trim(),
         jobType,
         priority,
         maxAttempts,
-        payload,
+        payload: trimmedPayload || undefined,
         delaySeconds: delaySeconds > 0 ? delaySeconds : undefined,
         idempotencyKey: idempotencyKey.trim() || undefined,
       });

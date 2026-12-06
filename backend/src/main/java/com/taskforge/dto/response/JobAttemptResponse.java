@@ -1,6 +1,7 @@
 package com.taskforge.dto.response;
 
 import com.taskforge.domain.JobAttempt;
+import com.taskforge.security.SecretRedactor;
 
 import java.time.Instant;
 
@@ -25,7 +26,7 @@ public record JobAttemptResponse(
                 attempt.getStartedAt(),
                 attempt.getCompletedAt(),
                 attempt.getOutcome(),
-                attempt.getErrorMessage(),
+                SecretRedactor.redactText(attempt.getErrorMessage()),
                 attempt.getDurationMs()
         );
     }

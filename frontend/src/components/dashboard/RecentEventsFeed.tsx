@@ -3,9 +3,10 @@ import { JobEvent } from '../../types';
 
 interface RecentEventsFeedProps {
   events: JobEvent[];
+  sseConnected?: boolean;
 }
 
-export const RecentEventsFeed: React.FC<RecentEventsFeedProps> = ({ events }) => {
+export const RecentEventsFeed: React.FC<RecentEventsFeedProps> = ({ events, sseConnected = false }) => {
   return (
     <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm font-sans">
       <div className="flex items-center justify-between mb-3 border-b border-white/[0.08] pb-2.5">
@@ -13,9 +14,9 @@ export const RecentEventsFeed: React.FC<RecentEventsFeedProps> = ({ events }) =>
           <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Cluster Event Telemetry</span>
           <span className="text-[10px] text-zinc-500 font-mono">SSE Stream</span>
         </div>
-        <div className="flex items-center gap-1.5 text-xs text-emerald-400 font-medium">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]" />
-          <span className="font-mono text-[10px] tracking-wide">STREAM LIVE</span>
+        <div className={`flex items-center gap-1.5 text-xs font-medium ${sseConnected ? 'text-emerald-400' : 'text-zinc-500'}`}>
+          <span className={`w-1.5 h-1.5 rounded-full ${sseConnected ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]' : 'bg-zinc-600'}`} />
+          <span className="font-mono text-[10px] tracking-wide">{sseConnected ? 'STREAM LIVE' : 'STREAM OFFLINE'}</span>
         </div>
       </div>
 

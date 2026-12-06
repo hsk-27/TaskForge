@@ -13,13 +13,13 @@ import com.taskforge.handler.JobHandler;
 import com.taskforge.handler.JobHandlerRegistry;
 import com.taskforge.repository.JobAttemptRepository;
 import com.taskforge.repository.JobRepository;
+import com.taskforge.security.SecretRedactor;
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -55,7 +55,6 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *    Periodically inspects worker threads to interrupt tasks that exceed execution timeouts.
  */
 @Service
-@EnableScheduling
 public class ExecutionEngine {
     private static final Logger log = LoggerFactory.getLogger(ExecutionEngine.class);
 
@@ -69,6 +68,7 @@ public class ExecutionEngine {
 
     private volatile JobQueue queue;
     private final Map<String, WorkerThread> workers = new ConcurrentHashMap<>();
+    private final Map<String, WorkerThread> drainingWorkers = new ConcurrentHashMap<>();
     private final Map<String, WorkerContext> workerContexts = new ConcurrentHashMap<>();
 
     private final AtomicBoolean isRunning = new AtomicBoolean(false);
@@ -114,8 +114,13 @@ public class ExecutionEngine {
             log.info("Shutting down TaskForge Execution Engine (grace period: {}s)...",
                     properties.getDrainTimeoutSeconds());
 
-            // Interrupt all workers
+            // Interrupt all active and draining workers on JVM shutdown
             for (WorkerThread worker : workers.values()) {
+                worker.terminate();
+                worker.interrupt();
+            }
+            for (WorkerThread worker : drainingWorkers.values()) {
+                worker.terminate();
                 worker.interrupt();
             }
 
@@ -130,7 +135,18 @@ public class ExecutionEngine {
                     }
                 }
             }
+            for (WorkerThread worker : drainingWorkers.values()) {
+                long waitTime = deadline - System.currentTimeMillis();
+                if (waitTime > 0) {
+                    try {
+                        worker.join(waitTime);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+            }
             workers.clear();
+            drainingWorkers.clear();
             workerContexts.clear();
             log.info("Execution Engine shutdown complete.");
         }
@@ -168,6 +184,14 @@ public class ExecutionEngine {
         if (targetCount > currentCount) {
             for (int i = currentCount; i < targetCount; i++) {
                 String workerId = "taskforge-worker-" + i;
+                WorkerThread previous = drainingWorkers.get(workerId);
+                if (previous != null && previous.isAlive()) {
+                    try {
+                        previous.join(2000);
+                    } catch (InterruptedException ignored) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
                 WorkerContext context = new WorkerContext(workerId);
                 workerContexts.put(workerId, context);
                 WorkerThread thread = new WorkerThread(workerId, context);
@@ -178,13 +202,27 @@ public class ExecutionEngine {
             }
             log.info("Scaled worker pool UP from {} to {}", currentCount, targetCount);
         } else if (targetCount < currentCount) {
+            List<WorkerThread> idleToJoin = new ArrayList<>();
             for (int i = currentCount - 1; i >= targetCount; i--) {
                 String workerId = "taskforge-worker-" + i;
                 WorkerThread thread = workers.remove(workerId);
-                workerContexts.remove(workerId);
+                WorkerContext context = workerContexts.get(workerId);
                 if (thread != null) {
                     thread.terminate();
-                    thread.interrupt();
+                    if (context == null || !context.isBusy()) {
+                        // Only interrupt idle threads to wake polling immediately; let busy workers finish in-flight jobs gracefully
+                        thread.interrupt();
+                        idleToJoin.add(thread);
+                    } else {
+                        drainingWorkers.put(workerId, thread);
+                    }
+                }
+            }
+            for (WorkerThread thread : idleToJoin) {
+                try {
+                    thread.join(500);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
                 }
             }
             log.info("Scaled worker pool DOWN from {} to {}", currentCount, targetCount);
@@ -288,8 +326,8 @@ public class ExecutionEngine {
             Job job = jobRepository.findById(jobId).orElse(null);
             if (job == null) return null;
 
-            // Ensure state is QUEUED (or RETRY_WAIT if directly dispatched)
-            if (job.getStatus() != JobStatus.QUEUED && job.getStatus() != JobStatus.RETRY_WAIT) {
+            // Enforce strict FSM invariant: only QUEUED jobs may be claimed into RUNNING
+            if (job.getStatus() != JobStatus.QUEUED) {
                 log.debug("Skipping claim for job {} because status is {}", jobId, job.getStatus());
                 return null;
             }
@@ -342,7 +380,7 @@ public class ExecutionEngine {
 
         transactionTemplate.executeWithoutResult(status -> {
             Job job = jobRepository.findById(jobId).orElse(null);
-            JobAttempt attempt = attemptRepository.findById(attemptId).orElse(null);
+            JobAttempt attempt = attemptId != null ? attemptRepository.findById(attemptId).orElse(null) : null;
             if (job == null) return;
 
             // Check if job was cancelled during execution
@@ -351,6 +389,10 @@ public class ExecutionEngine {
                     attempt.complete("CANCELLED", "Execution cancelled while running", Instant.now());
                     attemptRepository.save(attempt);
                 }
+                return;
+            }
+            if (job.getStatus() != JobStatus.RUNNING) {
+                log.debug("Skipping success completion for job {} because status is {}", jobId, job.getStatus());
                 return;
             }
 
@@ -366,12 +408,17 @@ public class ExecutionEngine {
             eventPublisher.publishEvent(job, "JOB_SUCCEEDED",
                     result != null ? result.message() : "Job completed successfully");
 
-            // Sequential Pipeline / DAG Workflow: Identify downstream jobs
+            // Sequential Pipeline / DAG Workflow: Identify downstream jobs whose exact parent is jobId
             List<Job> dependentJobs = jobRepository.findDependentJobs(jobId);
             for (Job dep : dependentJobs) {
-                // If downstream step had previously failed due to dependency, heal/reset it
+                if (!jobId.equals(extractDependsOnJobId(dep.getPayload()))) {
+                    continue;
+                }
+                // If downstream step had previously failed due to dependency cascade, heal/reset it
                 if (dep.getStatus() == JobStatus.FAILED && dep.getLastErrorMessage() != null
-                        && dep.getLastErrorMessage().contains("Dependency failure")) {
+                        && (dep.getLastErrorMessage().contains("Dependency failure")
+                            || dep.getLastErrorMessage().contains("Prerequisite step")
+                            || dep.getLastErrorMessage().contains("Pipeline aborted"))) {
                     dep.resetForManualRetry();
                     jobRepository.save(dep);
                 }
@@ -399,22 +446,32 @@ public class ExecutionEngine {
     }
 
     public void recordFailure(String jobId, String attemptId, String workerId, String errorMessage, Throwable error) {
-        transactionTemplate.executeWithoutResult(status -> {
+        recordFailureInternal(jobId, attemptId, workerId, errorMessage, error);
+    }
+
+    private JobStatus recordFailureInternal(String jobId, String attemptId, String workerId, String errorMessage, Throwable error) {
+        return transactionTemplate.execute(status -> {
             Job job = jobRepository.findById(jobId).orElse(null);
-            JobAttempt attempt = attemptRepository.findById(attemptId).orElse(null);
-            if (job == null) return;
+            if (job == null) return null;
+
+            JobAttempt attempt = resolveAttempt(jobId, attemptId);
 
             if (job.getStatus() == JobStatus.CANCELLED) {
-                if (attempt != null) {
+                if (attempt != null && "RUNNING".equals(attempt.getOutcome())) {
                     attempt.complete("CANCELLED", "Execution cancelled while running", Instant.now());
                     attemptRepository.save(attempt);
                 }
-                return;
+                return null;
+            }
+            if (job.getStatus() != JobStatus.RUNNING) {
+                log.debug("Skipping failure record for job {} because status is already {}", jobId, job.getStatus());
+                return null;
             }
 
             Instant now = Instant.now();
+            String safeErrorMessage = SecretRedactor.redactText(errorMessage);
             if (attempt != null) {
-                attempt.complete("FAILED", errorMessage, now);
+                attempt.complete("FAILED", safeErrorMessage, now);
                 attemptRepository.save(attempt);
             }
 
@@ -426,28 +483,40 @@ public class ExecutionEngine {
                         properties.getMaxBackoffMs(),
                         properties.getJitterFactor()
                 );
-                job.markRetryWait(errorMessage, nextRetryAt);
+                job.markRetryWait(safeErrorMessage, nextRetryAt);
                 jobRepository.save(job);
 
                 long delaySec = Math.max(1, Duration.between(now, nextRetryAt).toSeconds());
                 eventPublisher.publishEvent(job, "RETRY_SCHEDULED",
                         String.format("Attempt #%d failed (%s). Retry #%d scheduled in %ds",
-                                job.getAttemptCount(), errorMessage, job.getAttemptCount() + 1, delaySec));
+                                job.getAttemptCount(), safeErrorMessage, job.getAttemptCount() + 1, delaySec));
+                return JobStatus.RETRY_WAIT;
             } else {
                 // Terminal Failure: attempts exhausted
-                job.markFailed(errorMessage, now);
+                job.markFailed(safeErrorMessage, now);
                 jobRepository.save(job);
 
                 eventPublisher.publishEvent(job, "JOB_FAILED",
                         String.format("Execution failed permanently after %d attempts: %s",
-                                job.getAttemptCount(), errorMessage));
+                                job.getAttemptCount(), safeErrorMessage));
 
                 // Recursively cascade failure down the workflow pipeline DAG
                 cascadeAbortDependents(jobId,
                         "Dependency failure: Prerequisite step " + jobId + " failed permanently",
                         JobStatus.FAILED);
+                return JobStatus.FAILED;
             }
         });
+    }
+
+    private JobAttempt resolveAttempt(String jobId, String attemptId) {
+        if (attemptId != null) {
+            return attemptRepository.findById(attemptId).orElse(null);
+        }
+        return attemptRepository.findByJobIdOrderByAttemptNumberAsc(jobId).stream()
+                .filter(a -> "RUNNING".equals(a.getOutcome()))
+                .reduce((first, second) -> second)
+                .orElse(null);
     }
 
     /**
@@ -459,6 +528,9 @@ public class ExecutionEngine {
         List<Job> dependents = jobRepository.findDependentJobs(parentJobId);
         Instant now = Instant.now();
         for (Job dep : dependents) {
+            if (!parentJobId.equals(extractDependsOnJobId(dep.getPayload()))) {
+                continue;
+            }
             if (!dep.getStatus().isTerminal()) {
                 if (targetStatus == JobStatus.CANCELLED) {
                     dep.markCancelled();
@@ -544,20 +616,29 @@ public class ExecutionEngine {
 
         List<Job> stalledJobs = jobRepository.findByStatusAndStartedAtBefore(JobStatus.RUNNING, cutoff);
         for (Job job : stalledJobs) {
-            log.warn("SLA Watchdog detected stalled job [{}]: running since {}", job.getId(), job.getStartedAt());
-            interruptJobIfRunning(job.getId());
-            recordFailure(
-                    job.getId(),
-                    null,
-                    job.getWorkerId(),
-                    "Execution exceeded SLA timeout (" + timeoutMinutes + "m). Terminated by watchdog.",
-                    null
-            );
-            eventPublisher.publishEvent(
-                    job,
-                    "JOB_STALLED",
-                    "Watchdog detected execution timeout (> " + timeoutMinutes + "m). Interrupted and marked for recovery."
-            );
+            try {
+                log.warn("SLA Watchdog detected stalled job [{}]: running since {}", job.getId(), job.getStartedAt());
+                JobStatus newStatus = recordFailureInternal(
+                        job.getId(),
+                        null,
+                        job.getWorkerId(),
+                        "Execution exceeded SLA timeout (" + timeoutMinutes + "m). Terminated by watchdog.",
+                        null
+                );
+                if (newStatus != null) {
+                    interruptJobIfRunning(job.getId());
+                    eventPublisher.publishEvent(
+                            job.getId(),
+                            job.getName(),
+                            "JOB_STALLED",
+                            newStatus,
+                            "Watchdog detected execution timeout (> " + timeoutMinutes + "m). Interrupted and marked for recovery.",
+                            job.getWorkerId()
+                    );
+                }
+            } catch (Exception ex) {
+                log.debug("Watchdog skipped stalled job {} due to concurrent update: {}", job.getId(), ex.getMessage());
+            }
         }
     }
 
@@ -585,42 +666,68 @@ public class ExecutionEngine {
     /**
      * Feeds pending QUEUED jobs from database into the bounded in-memory queue
      * whenever capacity becomes available.
-     * Guarded by isJobReadyToRun() so dependent DAG steps do NOT spin or drop while awaiting parents.
+     * Paginates past blocked DAG child steps so downstream dependencies cannot starve independent queued jobs.
      */
     @Scheduled(fixedDelay = 1000)
     public void drainPendingDbJobs() {
         if (!isRunning.get() || isPaused.get()) return;
-        int available = queue.remainingCapacity();
-        if (available <= 0) return;
+        if (queue.remainingCapacity() <= 0) return;
 
-        Pageable page = PageRequest.of(0, Math.min(available, 50));
-        List<Job> queued = jobRepository.findByStatusOrderByPriorityDescCreatedAtAsc(JobStatus.QUEUED, page);
-        for (Job job : queued) {
-            if (!queue.contains(job.getId()) && isJobReadyToRun(job)) {
-                boolean added = queue.offer(job.getId(), job.getPriority());
-                if (!added) break;
+        int pageNum = 0;
+        final int pageSize = 50;
+        final int maxPagesToScan = 10;
+
+        while (queue.remainingCapacity() > 0 && pageNum < maxPagesToScan) {
+            Pageable page = PageRequest.of(pageNum, pageSize);
+            List<Job> queued = jobRepository.findByStatusOrderByPriorityDescCreatedAtAsc(JobStatus.QUEUED, page);
+            if (queued.isEmpty()) break;
+
+            for (Job candidate : queued) {
+                if (queue.remainingCapacity() <= 0) break;
+                if (!queue.contains(candidate.getId()) && checkAndResolveReadiness(candidate.getId())) {
+                    boolean added = queue.offer(candidate.getId(), candidate.getPriority());
+                    if (!added) return;
+                }
             }
+
+            if (queued.size() < pageSize) break;
+            pageNum++;
         }
     }
 
+    private boolean checkAndResolveReadiness(String jobId) {
+        Boolean ready = transactionTemplate.execute(status -> {
+            Job fresh = jobRepository.findById(jobId).orElse(null);
+            if (fresh == null || fresh.getStatus() != JobStatus.QUEUED) return false;
+            return isJobReadyToRun(fresh);
+        });
+        return Boolean.TRUE.equals(ready);
+    }
+
     public void requeueRetryJob(String jobId) {
-        transactionTemplate.executeWithoutResult(status -> {
+        Job requeued = transactionTemplate.execute(status -> {
             Job job = jobRepository.findById(jobId).orElse(null);
-            if (job == null || job.getStatus() != JobStatus.RETRY_WAIT) return;
+            if (job == null || job.getStatus() != JobStatus.RETRY_WAIT) return null;
 
             job.markRequeued();
-            jobRepository.save(job);
+            return jobRepository.save(job);
+        });
 
-            boolean enqueued = queue.offer(jobId, job.getPriority());
+        // Post-Commit Queueing: only offer into memory buffer AFTER DB transaction has committed QUEUED
+        if (requeued != null) {
+            boolean ready = checkAndResolveReadiness(requeued.getId());
+            if (!ready) return;
+
+            boolean enqueued = queue.offer(jobId, requeued.getPriority());
             if (enqueued) {
-                eventPublisher.publishEvent(job, "JOB_REQUEUED",
-                        "Backoff delay elapsed. Re-entered queue for attempt #" + (job.getAttemptCount() + 1));
+                eventPublisher.publishEvent(requeued, "JOB_REQUEUED",
+                        "Backoff delay elapsed. Re-entered queue for attempt #" + (requeued.getAttemptCount() + 1));
             } else {
                 // Queue full: keep in QUEUED in DB; it will be picked up by drainPendingDbJobs
-                eventPublisher.publishEvent(job, "JOB_REQUEUED",
+                eventPublisher.publishEvent(requeued, "JOB_REQUEUED",
                         "Backoff delay elapsed. Waiting for queue buffer capacity.");
             }
-        });
+        }
     }
 
     /**
@@ -651,6 +758,9 @@ public class ExecutionEngine {
                 job.markFailed(errorMsg + ". Maximum attempts exhausted.", Instant.now());
                 jobRepository.save(job);
                 eventPublisher.publishEvent(job, "RECOVERED_FAILED", errorMsg + ". Max attempts reached.");
+                cascadeAbortDependents(job.getId(),
+                        "Dependency failure: Prerequisite step " + job.getId() + " failed during crash recovery",
+                        JobStatus.FAILED);
             }
         }
     }
@@ -663,7 +773,7 @@ public class ExecutionEngine {
         private final AtomicBoolean active = new AtomicBoolean(true);
 
         public WorkerThread(String workerId, WorkerContext context) {
-            super("taskforge-" + workerId);
+            super(workerId);
             this.workerId = workerId;
             this.context = context;
         }
@@ -674,36 +784,43 @@ public class ExecutionEngine {
 
         @Override
         public void run() {
-            while (isRunning.get() && active.get()) {
-                if (isPaused.get()) {
-                    try {
-                        Thread.sleep(properties.getPollIntervalMs());
-                    } catch (InterruptedException e) {
-                        if (!active.get()) break;
-                    }
-                    continue;
-                }
-
-                String jobId = null;
-                try {
-                    jobId = queue.poll(Duration.ofMillis(properties.getPollIntervalMs()));
-                } catch (InterruptedException e) {
-                    if (!active.get()) break;
-                }
-
-                if (jobId != null) {
+            try {
+                while (isRunning.get() && active.get()) {
                     if (isPaused.get()) {
-                        queue.offer(jobId);
+                        try {
+                            Thread.sleep(properties.getPollIntervalMs());
+                        } catch (InterruptedException e) {
+                            if (!active.get() || !isRunning.get()) break;
+                        }
                         continue;
                     }
-                    processJob(jobId);
-                } else if (ecoMode.get()) {
+
+                    String jobId = null;
                     try {
-                        Thread.sleep(15);
-                    } catch (InterruptedException ignored) {}
+                        jobId = queue.poll(Duration.ofMillis(properties.getPollIntervalMs()));
+                    } catch (InterruptedException e) {
+                        if (!active.get() || !isRunning.get()) break;
+                    }
+
+                    if (jobId != null) {
+                        if (isPaused.get()) {
+                            queue.offer(jobId);
+                            continue;
+                        }
+                        processJob(jobId);
+                    } else if (ecoMode.get()) {
+                        try {
+                            Thread.sleep(15);
+                        } catch (InterruptedException e) {
+                            if (!active.get() || !isRunning.get()) break;
+                        }
+                    }
                 }
+            } finally {
+                context.setIdle();
+                workerContexts.remove(workerId, context);
+                drainingWorkers.remove(workerId, this);
             }
-            context.setIdle();
         }
 
         /**
@@ -758,7 +875,9 @@ public class ExecutionEngine {
                 }
             } catch (InterruptedException ie) {
                 recordFailure(job.getId(), claim.attemptId(), workerId, "Interrupted: " + ie.getMessage(), ie);
-                Thread.currentThread().interrupt();
+                if (!isRunning.get() || !active.get()) {
+                    Thread.currentThread().interrupt();
+                }
             } catch (Throwable t) {
                 log.warn("Worker {} caught unhandled exception during job {}: {}", workerId, job.getId(), t.getMessage());
                 recordFailure(job.getId(), claim.attemptId(), workerId, "Unhandled " + t.getClass().getSimpleName() + ": " + t.getMessage(), t);

@@ -135,7 +135,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
     setTimeout(() => setCopiedCodeId(null), 2000);
   };
 
-  const renderMessageContent = (text: string) => {
+  const renderMessageContent = (text: string, messageId: string) => {
     const parts = text.split(/(```[\s\S]*?```)/g);
 
     return parts.map((part, index) => {
@@ -143,7 +143,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
         const firstLineEnd = part.indexOf('\n');
         const lang = part.slice(3, firstLineEnd).trim();
         const code = part.slice(firstLineEnd + 1, -3);
-        const codeId = `code-${index}-${Date.now()}`;
+        const codeId = `code-${messageId}-${index}`;
 
         return (
           <div key={index} className="my-2 rounded-md overflow-hidden border border-white/[0.08] bg-[#08090a]">
@@ -347,7 +347,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                     : 'bg-[#141518] text-zinc-200 border border-white/[0.06] rounded-bl-none'
                 }`}
               >
-                {renderMessageContent(m.text)}
+                {renderMessageContent(m.text, m.id)}
 
                 {/* Remediation Action Pills */}
                 {m.actions && m.actions.length > 0 && (

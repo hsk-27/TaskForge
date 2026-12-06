@@ -8,7 +8,7 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-3.4-38bdf8.svg)](https://tailwindcss.com/)
 [![Flyway](https://img.shields.io/badge/Flyway-10-red.svg)](https://flywaydb.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue.svg)](https://www.postgresql.org/)
-[![Tests](https://img.shields.io/badge/Automated%20Tests-61%2F61%20Passed-success.svg)](backend/src/test/)
+[![Tests](https://img.shields.io/badge/Automated%20Tests-82%2F82%20Passed-success.svg)](backend/src/test/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **TaskForge Enterprise** is an observable, resilient, distributed workflow orchestration platform built for high-throughput asynchronous execution, fault tolerance, and mission-critical task pipelines. Designed with the architecture and aesthetic standards of **Temporal Cloud, Datadog Workflow Automation, and Linear**, it demonstrates first-principles distributed systems engineering: custom worker fleets, bounded queue backpressure, strict two-phase database transaction decoupling, distributed idempotency deduplication, sequential DAG workflow hierarchies, SLA watchdog recovery, and real-time SSE telemetry.
@@ -33,7 +33,7 @@ flowchart TD
         MC["MetricsController (/api/v1/metrics)"]
         AC["AssistantController (/api/v1/assistant)"]
         ESC["EventStreamController (/api/v1/events)"]
-        GEH["GlobalExceptionHandler (400, 404, 409, 429)"]
+        GEH["GlobalExceptionHandler (400, 404, 405, 409, 429, 503)"]
     end
 
     subgraph CoreEngine ["Execution Engine Subsystem"]
@@ -88,7 +88,7 @@ flowchart TD
 ### 1. True Multi-Threaded Execution Engine & Dynamic Worker Fleet
 - Dedicated OS-level worker threads named `taskforge-worker-0..N` running inside a managed pool.
 - Real-time thread state inspection (`IDLE`, `BUSY`, current Job ID, active attempt, elapsed execution milliseconds).
-- Live pool auto-scaling (1 to 16 threads) and Eco-Mode tuning at runtime without losing active workloads.
+- Live pool auto-scaling (1 to 32 threads) and Eco-Mode tuning at runtime without losing active workloads.
 
 ### 2. Bounded Ingress Queue & Explicit HTTP 429 Backpressure
 - In-memory thread-safe `PriorityBlockingQueue` with configurable bounded capacity (default: 100).
@@ -152,29 +152,35 @@ flowchart TD
 TaskForge/
 ├── backend/                             # Java 21 LTS / Spring Boot 3.3.4 Subsystem
 │   ├── src/main/java/com/taskforge/
-│   │   ├── config/                      # Async, OpenAPI Swagger, WebMvc CORS
+│   │   ├── config/                      # EngineProperties, OpenApiConfig, WebConfig, ProductionConfigValidator
 │   │   ├── controller/                  # REST Controllers (Jobs, Engine, Metrics, Assistant, SSE)
 │   │   ├── domain/                      # JPA Entities (Job, JobAttempt, JobEvent)
 │   │   ├── dto/                         # Request / Response Records (JobDagResponse, etc.)
-│   │   ├── engine/                      # ExecutionEngine, JobQueue, WorkerContext, SlaWatchdog
-│   │   ├── handler/                     # Job Handlers (Compute, Data, I/O, FailureDemo)
+│   │   ├── engine/                      # ExecutionEngine (+ Watchdog), JobQueue, WorkerContext, RetryPolicy
+│   │   ├── handler/                     # Job Handlers (Compute, Data, I/O, Report, FailureDemo)
 │   │   ├── repository/                  # Spring Data JPA Repositories
-│   │   └── service/                     # JobService, AssistantService, MetricsService
+│   │   ├── security/                    # SecretRedactor (Log, Error, Payload & Export Masking)
+│   │   └── service/                     # JobService, AssistantService, MetricsService, EngineService
 │   ├── src/main/resources/
 │   │   ├── db/migration/                # Flyway Migrations (V1__init_schema.sql, V2__add_idempotency_key.sql)
 │   │   └── application.yml              # Profiles (local H2 Postgres mode, prod PostgreSQL 16)
+│   ├── Dockerfile                       # Backend Multi-Stage Container Build
 │   └── pom.xml                          # Maven build specification
 ├── frontend/                            # React 18 / TypeScript 5 / Vite 5 Subsystem
 │   ├── src/
 │   │   ├── api/                         # REST & SSE Client
 │   │   ├── components/
 │   │   │   ├── assistant/               # TaskForge Ops Copilot Drawer
+│   │   │   ├── benchmark/               # Concurrency Scalability Benchmarks
 │   │   │   ├── dashboard/               # Metrics Cards, Workers Overview, Chart Views
-│   │   │   ├── jobs/                    # Job Table, Create Job Modal, Job Details Drawer, DAG Graph
+│   │   │   ├── jobs/                    # Job Table, Create Job Modal, Job Details Modal, DAG Graph
 │   │   │   ├── laboratory/              # Chaos & SLA Resilience Lab (5 Fault Scenarios)
+│   │   │   ├── workers/                 # Live Worker Fleet View
 │   │   │   └── layout/                  # Ops TopBar, Navigation Sidebar, Command Palette Modal
 │   │   ├── types/                       # TypeScript Domain Definitions
 │   │   └── App.tsx                      # Root Application & Telemetry Throttler
+│   ├── Dockerfile                       # Frontend Multi-Stage Build + Nginx
+│   ├── nginx.conf                       # SPA Routing + Unbuffered SSE Reverse Proxy
 │   ├── package.json
 │   ├── tsconfig.json
 │   └── vite.config.ts
@@ -182,9 +188,10 @@ TaskForge/
 │   ├── ARCHITECTURE.md                  # Component Deep-Dive & Transaction Decoupling
 │   ├── API.md                           # Comprehensive REST API Specification
 │   ├── CONCURRENCY.md                   # Thread Safety & Worker Loop Invariants
-│   └── STATE_MACHINE.md                 # State Transitions & Terminal Guarantees
+│   ├── RECOVERY.md                      # Crash Reconciliation, Retries & Watchdog Recovery
+│   ├── STATE_MACHINE.md                 # State Transitions & Terminal Guarantees
+│   └── TESTING.md                       # Verification & Test Suite Specification
 ├── docker-compose.yml                   # Production Multi-Container Orchestration
-├── Dockerfile                           # Backend Multi-Stage Container Build
 ├── MANUAL_TESTING_GUIDE.md              # Operational Verification & Testing Runbook
 └── README.md                            # Primary Documentation
 ```
@@ -219,7 +226,14 @@ npm run dev
 
 ### Option 2: Production Docker Compose
 
-Run the entire platform (PostgreSQL 16 + Spring Boot Backend + React Frontend) with one command:
+1. Create `.env` from the placeholder template and set a strong `DB_PASSWORD`:
+
+```powershell
+cp .env.example .env
+# Edit .env and replace DB_PASSWORD with a strong non-default secret
+```
+
+2. Run the full containerized stack (PostgreSQL 16 + Spring Boot Backend + Nginx/React Frontend):
 
 ```powershell
 docker compose up --build
@@ -227,41 +241,43 @@ docker compose up --build
 
 - **Frontend Console:** [http://localhost:3000](http://localhost:3000)
 - **Backend REST API:** [http://localhost:8080](http://localhost:8080)
-- **Swagger Documentation:** [http://localhost:8080/swagger-ui.html](http://localhost:8080/swagger-ui.html)
-- **PostgreSQL Database:** `localhost:5432` (`taskforge` / `taskforge_pass`)
+- **PostgreSQL Database:** `127.0.0.1:5432` (default DB `taskforge`, user `${DB_USER:-taskforge_app}`, password required via `.env`)
+- **Production Security Defaults:** Under the `postgres` profile, `ProductionConfigValidator` fails fast if credentials are unset or weak, Actuator exposes `/actuator/health` without details (`show-details: never`), and Swagger UI/api-docs default to disabled (`SPRINGDOC_ENABLED=false`).
 
 ---
 
 ## Automated Verification & Test Suite
 
-The system has **61 automated tests (100% green)** verifying concurrency, state transitions, fault injection, and frontend UI behavior.
+The system has **82 automated tests (63 backend + 19 frontend)** verifying security configuration, secret redaction, concurrency, state transitions, fault injection, and frontend UI behavior.
 
 ### Backend Test Suite (JUnit 5, Mockito, AssertJ, Spring Boot Test)
 ```powershell
 cd backend
 mvn clean test
 ```
-*Executes **47 integration and concurrency tests** across 9 test suites:*
-- `JobControllerIntegrationTest`: 14/14 passed (CRUD, batching, idempotency deduplication, DAG hierarchy, filtering)
-- `AssistantControllerIntegrationTest`: 4/4 passed (Enterprise personas, suggested prompts, action pills)
+*Executes **63 unit and integration tests** across 10 test suites:*
+- `JobControllerIntegrationTest`: 20/20 passed (CRUD, batching, idempotency race deduplication, HTTP 429 backpressure, DAG hierarchy, filtering, DLQ replay, payload/export secret redaction, 405 & sanitized 400 handling)
+- `WorkflowAndWatchdogTest`: 11/11 passed (DAG readiness checks, cascade aborts, watchdog null-attempt & duplicate guards, paged DB drain, crash recovery)
+- `AssistantControllerIntegrationTest`: 7/7 passed (Enterprise personas, suggested prompts, Q&A intent guard, action pills)
+- `JobQueueTest`: 6/6 passed (Bounded queue capacity, priority ordering, backpressure guards)
 - `DagPipelineIntegrationTest`: 4/4 passed (Multi-step DAG pipelines, cascading aborts, cooperative cancellation)
-- `ExecutionEngineConcurrencyTest`: 1/1 passed (Multi-worker thread pool concurrency stress testing)
-- `JobQueueTest`: 6/6 passed (Bounded queue capacity, priority ordering, HTTP 429 backpressure)
-- `RetryPolicyTest`: 2/2 passed (Exponential backoff formula, full jitter distribution)
-- `WorkflowAndWatchdogTest`: 6/6 passed (SLA watchdog timeout detection, orphan job recovery)
 - `JobHandlerTest`: 4/4 passed (Compute, I/O latency, report generation, deterministic failure lab)
-- `MetricsControllerIntegrationTest`: 6/6 passed (Actuator metrics, throughput calculation, telemetry snapshots)
+- `JobStatusTest`: 4/4 passed (Lifecycle transition matrix, terminal state immutability)
+- `SecurityHardeningTest`: 4/4 passed (Production startup credential & CORS validation, credential redaction across URIs, JSON payloads, bearer tokens & key prefixes)
+- `RetryPolicyTest`: 2/2 passed (Exponential backoff formula, full jitter distribution)
+- `ExecutionEngineConcurrencyTest`: 1/1 passed (Multi-worker thread pool concurrency stress testing)
 
 ### Frontend Test Suite (Vitest + React Testing Library)
 ```powershell
 cd frontend
 npm test -- --run
 ```
-*Executes **14 component and integration tests**:*
+*Executes **19 component and integration tests** across 5 test suites:*
 - `JobStatusBadge.test.tsx`: 6/6 passed
-- `MetricsCards.test.tsx`: 2/2 passed
-- `CommandPaletteModal.test.tsx`: 2/2 passed
+- `FrontendStabilisation.test.tsx`: 5/5 passed
 - `ChatbotDrawer.test.tsx`: 4/4 passed
+- `CommandPaletteModal.test.tsx`: 2/2 passed
+- `MetricsCards.test.tsx`: 2/2 passed
 
 ### Production TypeScript Build
 ```powershell
@@ -276,23 +292,28 @@ npm run build
 
 | HTTP Method | Endpoint | Description | Status Code |
 | :--- | :--- | :--- | :---: |
-| `POST` | `/api/v1/jobs` | Submit a single task (supports optional `idempotencyKey` and `delaySeconds`) | `201 Created` / `200 OK` (deduplicated) |
+| `POST` | `/api/v1/jobs` | Submit a single task (supports optional `idempotencyKey` and `delaySeconds`; deduplicated hits return existing job) | `201 Created` |
 | `POST` | `/api/v1/jobs/batch` | Ingest a batch workload (supports `failureRate`, `isSequential` DAG pipeline) | `202 Accepted` |
 | `GET` | `/api/v1/jobs` | List tasks with pagination, search, status filtering, and sorting | `200 OK` |
+| `GET` | `/api/v1/jobs/dlq` | List permanently failed tasks in the Dead Letter Queue | `200 OK` |
+| `POST` | `/api/v1/jobs/dlq/replay` | Re-queue permanently failed DLQ tasks for retry | `200 OK` |
+| `GET` | `/api/v1/jobs/export` | Export diagnostic JSON snapshot with telemetry, attempts, and events | `200 OK` |
 | `GET` | `/api/v1/jobs/{id}` | Retrieve task details, timing metrics, and worker node assignment | `200 OK` |
 | `GET` | `/api/v1/jobs/{id}/dag` | Fetch DAG hierarchy (parent task, current task, downstream dependent tasks) | `200 OK` |
-| `GET` | `/api/v1/jobs/{id}/attempts` | List execution attempt history with stack traces and duration | `200 OK` |
+| `GET` | `/api/v1/jobs/{id}/attempts` | List execution attempt history with output/error messages and duration | `200 OK` |
 | `GET` | `/api/v1/jobs/{id}/events` | Retrieve chronological lifecycle event audit trail | `200 OK` |
 | `POST` | `/api/v1/jobs/{id}/retry` | Manually retry a failed or cancelled task | `200 OK` |
 | `POST` | `/api/v1/jobs/{id}/cancel` | Cancel a queued task or interrupt a running worker thread | `200 OK` |
-| `POST` | `/api/v1/jobs/bulk/cancel` | Cancel all currently pending queued tasks in bulk | `200 OK` |
+| `POST` | `/api/v1/jobs/bulk/cancel` | Cancel all currently pending queued/retry-wait tasks in bulk | `200 OK` |
 | `DELETE` | `/api/v1/jobs/bulk/terminal` | Bulk purge finished tasks (`SUCCEEDED`, `FAILED`, `CANCELLED`) | `200 OK` |
+| `DELETE` | `/api/v1/jobs/clear` | Clear all jobs, execution attempts, and event logs | `204 No Content` |
 | `GET` | `/api/v1/engine/status` | Real-time status of worker threads, queue occupancy, and JVM memory | `200 OK` |
-| `POST` | `/api/v1/engine/settings` | Dynamically update worker fleet size and queue capacity | `200 OK` |
+| `POST` | `/api/v1/engine/settings` | Dynamically update worker fleet size, queue capacity, and retry settings | `200 OK` |
+| `POST` | `/api/v1/engine/eco` | Toggle Eco-Mode (`?enabled=true\|false`) for conservative polling | `200 OK` |
 | `POST` | `/api/v1/engine/pause` | Pause task ingestion without terminating active running workers | `200 OK` |
 | `POST` | `/api/v1/engine/resume` | Resume normal ingestion from paused state | `200 OK` |
 | `GET` | `/api/v1/metrics` | System telemetry, throughput per minute, and top failure reasons | `200 OK` |
-| `POST` | `/api/v1/assistant/chat` | TaskForge Ops Copilot query (SRE, Operator, Developer, Auditor) | `200 OK` |
+| `POST` | `/api/v1/assistant/chat` | TaskForge Ops Copilot query and remediation execution | `200 OK` |
 | `GET` | `/api/v1/events/stream` | Server-Sent Events (SSE) live push stream for the developer console | `200 OK (text/event-stream)` |
 
 ---
@@ -307,6 +328,8 @@ Comprehensive architectural and engineering runbooks are maintained in the [`doc
 | [`docs/API.md`](docs/API.md) | Complete OpenAPI / REST specification, request/response schemas, and SSE contracts |
 | [`docs/CONCURRENCY.md`](docs/CONCURRENCY.md) | Thread safety guarantees, worker loops, lock-free queues, and CAS semantics |
 | [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md) | Task lifecycle states, transition matrices, and terminal state invariants |
+| [`docs/RECOVERY.md`](docs/RECOVERY.md) | Startup crash reconciliation, exponential backoff retries, and watchdog recovery |
+| [`docs/TESTING.md`](docs/TESTING.md) | Automated JUnit/Vitest suite details and expected output |
 | [`MANUAL_TESTING_GUIDE.md`](MANUAL_TESTING_GUIDE.md) | End-to-end verification runbook covering fault injection and resilience testing |
 
 ---

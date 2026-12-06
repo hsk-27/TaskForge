@@ -117,6 +117,17 @@ class AssistantControllerIntegrationTest {
     }
 
     @Test
+    void testQuestionContainingSubmitDoesNotTriggerAction() throws Exception {
+        ChatRequest request = new ChatRequest("How do I submit a compute job?", "DEVELOPER", null);
+
+        mockMvc.perform(post("/api/v1/assistant/chat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reply", not(containsString("Action Executed"))));
+    }
+
+    @Test
     void testGetSuggestions() throws Exception {
         mockMvc.perform(get("/api/v1/assistant/suggestions")
                         .param("persona", "STUDENT"))

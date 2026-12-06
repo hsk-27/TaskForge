@@ -21,7 +21,6 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({ metrics, status }) =
       value: metrics?.totalJobs ?? 0,
       icon: Layers,
       color: 'text-zinc-400',
-      badgeColor: 'bg-zinc-800 text-zinc-300',
       sub: `${metrics?.queuedJobs ?? 0} queued · ${metrics?.runningJobs ?? 0} active`,
     },
     {
@@ -29,7 +28,6 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({ metrics, status }) =
       value: metrics?.succeededJobs ?? 0,
       icon: CheckCircle2,
       color: 'text-emerald-400',
-      badgeColor: 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20',
       sub: `${metrics?.successRatePercent ?? 0}% success SLA`,
     },
     {
@@ -37,7 +35,6 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({ metrics, status }) =
       value: metrics?.failedJobs ?? 0,
       icon: XCircle,
       color: 'text-rose-400',
-      badgeColor: 'bg-rose-500/10 text-rose-400 border border-rose-500/20',
       sub: `${metrics?.retryWaitJobs ?? 0} in retry backoff`,
     },
     {
@@ -45,7 +42,6 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({ metrics, status }) =
       value: `${status?.activeWorkers ?? 0} / ${status?.workerCount ?? 0}`,
       icon: Cpu,
       color: 'text-indigo-400',
-      badgeColor: 'bg-indigo-500/10 text-indigo-400 border border-indigo-500/20',
       sub: `${status?.activeWorkers ? Math.round((status.activeWorkers / (status.workerCount || 1)) * 100) : 0}% fleet load`,
     },
     {
@@ -53,7 +49,6 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({ metrics, status }) =
       value: `${metrics?.averageExecutionDurationMs ?? 0} ms`,
       icon: Clock,
       color: 'text-sky-400',
-      badgeColor: 'bg-sky-500/10 text-sky-400 border border-sky-500/20',
       sub: `Queue latency: ${metrics?.averageQueueWaitDurationMs ?? 0} ms`,
     },
     {
@@ -61,7 +56,6 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({ metrics, status }) =
       value: `${metrics?.throughputPerMinute ?? 0}/min`,
       icon: Zap,
       color: 'text-amber-400',
-      badgeColor: 'bg-amber-500/10 text-amber-400 border border-amber-500/20',
       sub: 'Trailing 60s window',
     },
   ];

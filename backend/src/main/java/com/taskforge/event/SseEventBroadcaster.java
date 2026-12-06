@@ -1,6 +1,5 @@
 package com.taskforge.event;
 
-import org.springframework.scheduling.annotation.EnableScheduling;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
@@ -25,7 +24,6 @@ import java.util.concurrent.CopyOnWriteArrayList;
  * without locking, avoiding ConcurrentModificationException when clients connect or disconnect.
  */
 @Component
-@EnableScheduling
 public class SseEventBroadcaster {
     private static final Long SSE_TIMEOUT = 180_000L; // 3 minutes timeout
 

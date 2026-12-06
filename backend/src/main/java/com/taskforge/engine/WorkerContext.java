@@ -79,10 +79,6 @@ public class WorkerContext {
         return attemptNumber;
     }
 
-    public Instant getStartedAt() {
-        return startedAt;
-    }
-
     public int getProgressPercent() {
         return progressPercent;
     }

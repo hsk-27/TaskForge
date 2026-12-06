@@ -1,6 +1,7 @@
 package com.taskforge.dto.response;
 
 import com.taskforge.domain.JobEvent;
+import com.taskforge.security.SecretRedactor;
 
 import java.time.Instant;
 
@@ -18,7 +19,7 @@ public record JobEventResponse(
                 event.getId(),
                 event.getJobId(),
                 event.getEventType(),
-                event.getMessage(),
+                SecretRedactor.redactText(event.getMessage()),
                 event.getWorkerId(),
                 event.getCreatedAt()
         );
