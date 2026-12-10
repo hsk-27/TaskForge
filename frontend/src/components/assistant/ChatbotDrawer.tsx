@@ -47,6 +47,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const messageSeqRef = useRef(0);
 
   // Load suggestions when persona changes
   useEffect(() => {
@@ -82,7 +83,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
 
     if (!actionId) {
       const userMsg: ChatMessage = {
-        id: `user-${Date.now()}`,
+        id: `user-${++messageSeqRef.current}`,
         sender: 'user',
         text,
         persona,
@@ -98,7 +99,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
       audioTelemetry.commandExecuted();
 
       const botMsg: ChatMessage = {
-        id: `bot-${Date.now()}`,
+        id: `bot-${++messageSeqRef.current}`,
         sender: 'assistant',
         text: res.reply,
         persona: res.persona,
@@ -113,7 +114,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
       }
     } catch (err: any) {
       const errorMsg: ChatMessage = {
-        id: `err-${Date.now()}`,
+        id: `err-${++messageSeqRef.current}`,
         sender: 'assistant',
         text: `**Operational Error:** Failed to process copilot directive: ${err.message}`,
         persona,
@@ -129,20 +130,63 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
     await handleSendMessage(`Execute action: ${action.label}`, action.id);
   };
 
-  const copyToClipboard = (code: string, id: string) => {
-    navigator.clipboard.writeText(code);
-    setCopiedCodeId(id);
-    setTimeout(() => setCopiedCodeId(null), 2000);
+  const copyToClipboard = async (code: string, id: string) => {
+    let copied = false;
+    try {
+      if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+        await navigator.clipboard.writeText(code);
+        copied = true;
+      }
+    } catch {
+      copied = false;
+    }
+
+    if (!copied && typeof document !== 'undefined') {
+      try {
+        const textarea = document.createElement('textarea');
+        textarea.value = code;
+        textarea.setAttribute('readonly', '');
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        copied = document.execCommand('copy');
+        document.body.removeChild(textarea);
+      } catch {
+        copied = false;
+      }
+    }
+
+    if (copied) {
+      setCopiedCodeId(id);
+      setTimeout(() => setCopiedCodeId(null), 2000);
+    }
   };
+
+  const isTableRow = (line: string) => {
+    const trimmed = line.trim();
+    return trimmed.startsWith('|') && trimmed.endsWith('|') && trimmed.length > 2;
+  };
+
+  const isTableSeparator = (line: string) => /^\|[\s:|-]+\|$/.test(line.trim());
+
+  const parseTableCells = (line: string) =>
+    line
+      .trim()
+      .slice(1, -1)
+      .split('|')
+      .map((c) => c.trim());
 
   const renderMessageContent = (text: string, messageId: string) => {
     const parts = text.split(/(```[\s\S]*?```)/g);
 
     return parts.map((part, index) => {
       if (part.startsWith('```') && part.endsWith('```')) {
-        const firstLineEnd = part.indexOf('\n');
-        const lang = part.slice(3, firstLineEnd).trim();
-        const code = part.slice(firstLineEnd + 1, -3);
+        const inner = part.slice(3, -3);
+        const firstLineEnd = inner.indexOf('\n');
+        const lang = firstLineEnd >= 0 ? inner.slice(0, firstLineEnd).trim() : '';
+        const rawCode = firstLineEnd >= 0 ? inner.slice(firstLineEnd + 1) : inner.trim();
+        const code = rawCode.replace(/\n$/, '');
         const codeId = `code-${messageId}-${index}`;
 
         return (
@@ -174,53 +218,103 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
         );
       }
 
-      // Render markdown text lines
+      // Render markdown text lines including tables
       const lines = part.split('\n');
+      const blocks: React.ReactNode[] = [];
+      let i = 0;
+      while (i < lines.length) {
+        const line = lines[i];
+        if (
+          i + 1 < lines.length &&
+          isTableRow(line) &&
+          isTableSeparator(lines[i + 1])
+        ) {
+          const headers = parseTableCells(line);
+          const rows: string[][] = [];
+          let j = i + 2;
+          while (j < lines.length && isTableRow(lines[j])) {
+            rows.push(parseTableCells(lines[j]));
+            j++;
+          }
+          blocks.push(
+            <div key={`tbl-${i}`} className="my-2 overflow-x-auto rounded-md border border-white/[0.08] bg-[#08090a]">
+              <table className="w-full text-left text-[11px] border-collapse">
+                <thead className="bg-[#141518] text-zinc-300 border-b border-white/[0.08]">
+                  <tr>
+                    {headers.map((h, hIdx) => (
+                      <th key={hIdx} className="px-2.5 py-1.5 font-semibold">
+                        {renderInlineFormatting(h)}
+                      </th>
+                    ))}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-white/[0.06]">
+                  {rows.map((row, rIdx) => (
+                    <tr key={rIdx} className="hover:bg-white/[0.02]">
+                      {row.map((cell, cIdx) => (
+                        <td key={cIdx} className="px-2.5 py-1.5 text-zinc-300">
+                          {renderInlineFormatting(cell)}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          );
+          i = j;
+          continue;
+        }
+
+        if (line.startsWith('### ')) {
+          blocks.push(
+            <h4 key={i} className="text-xs font-semibold text-indigo-300 mt-2 mb-1 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
+              <span>{line.replace('### ', '')}</span>
+            </h4>
+          );
+        } else if (line.startsWith('- ')) {
+          blocks.push(
+            <div key={i} className="flex items-start gap-1.5 pl-2 text-xs text-zinc-300">
+              <span className="text-zinc-500">•</span>
+              <span>{renderInlineFormatting(line.replace('- ', ''))}</span>
+            </div>
+          );
+        } else if (line.trim() === '') {
+          blocks.push(<div key={i} className="h-1" />);
+        } else {
+          blocks.push(
+            <p key={i} className="text-xs text-zinc-300">
+              {renderInlineFormatting(line)}
+            </p>
+          );
+        }
+        i++;
+      }
+
       return (
         <div key={index} className="space-y-1.5 leading-relaxed">
-          {lines.map((line, lIdx) => {
-            if (line.startsWith('### ')) {
-              return (
-                <h4 key={lIdx} className="text-xs font-semibold text-indigo-300 mt-2 mb-1 flex items-center gap-1.5">
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-400" />
-                  <span>{line.replace('### ', '')}</span>
-                </h4>
-              );
-            }
-            if (line.startsWith('- ')) {
-              return (
-                <div key={lIdx} className="flex items-start gap-1.5 pl-2 text-xs text-zinc-300">
-                  <span className="text-zinc-500">•</span>
-                  <span>{renderInlineBoldAndCode(line.replace('- ', ''))}</span>
-                </div>
-              );
-            }
-            if (line.trim() === '') {
-              return <div key={lIdx} className="h-1" />;
-            }
-            return (
-              <p key={lIdx} className="text-xs text-zinc-300">
-                {renderInlineBoldAndCode(line)}
-              </p>
-            );
-          })}
+          {blocks}
         </div>
       );
     });
   };
 
-  const renderInlineBoldAndCode = (text: string) => {
-    const tokens = text.split(/(\*\*.*?\*\*|`.*?`)/g);
+  const renderInlineFormatting = (text: string) => {
+    const tokens = text.split(/(\*\*.*?\*\*|`.*?`|\*[^*\n]+\*)/g);
     return tokens.map((token, i) => {
-      if (token.startsWith('**') && token.endsWith('**')) {
+      if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
         return <strong key={i} className="font-semibold text-zinc-100">{token.slice(2, -2)}</strong>;
       }
-      if (token.startsWith('`') && token.endsWith('`')) {
+      if (token.startsWith('`') && token.endsWith('`') && token.length > 2) {
         return (
           <code key={i} className="px-1.5 py-0.5 rounded bg-[#08090a] border border-white/[0.08] text-amber-300 font-mono text-[11px]">
             {token.slice(1, -1)}
           </code>
         );
+      }
+      if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
+        return <em key={i} className="italic text-zinc-200">{token.slice(1, -1)}</em>;
       }
       return token;
     });
@@ -237,7 +331,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
       />
 
       {/* Drawer Container */}
-      <div className="relative w-full max-w-lg bg-[#0f1012] border-l border-white/[0.08] shadow-2xl flex flex-col h-full z-10 animate-in slide-in-from-right duration-200">
+      <div className="relative w-full max-w-lg bg-[#0f1012] border-l border-white/[0.08] shadow-2xl flex flex-col h-full z-10 transition-transform duration-200">
         {/* Header */}
         <div className="p-3.5 border-b border-white/[0.08] bg-[#08090a] flex items-center justify-between">
           <div className="flex items-center gap-2.5">

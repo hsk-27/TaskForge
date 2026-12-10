@@ -4,6 +4,7 @@ import { JobType } from '../../types';
 
 interface CreateJobModalProps {
   isOpen: boolean;
+  defaultMaxAttempts?: number;
   onClose: () => void;
   onSubmit: (job: {
     name: string;
@@ -16,11 +17,16 @@ interface CreateJobModalProps {
   }) => Promise<void>;
 }
 
-export const CreateJobModal: React.FC<CreateJobModalProps> = ({ isOpen, onClose, onSubmit }) => {
+export const CreateJobModal: React.FC<CreateJobModalProps> = ({
+  isOpen,
+  defaultMaxAttempts = 3,
+  onClose,
+  onSubmit,
+}) => {
   const [name, setName] = useState('');
   const [jobType, setJobType] = useState<JobType>('COMPUTE');
   const [priority, setPriority] = useState(0);
-  const [maxAttempts, setMaxAttempts] = useState(3);
+  const [maxAttempts, setMaxAttempts] = useState(defaultMaxAttempts);
   const [delaySeconds, setDelaySeconds] = useState(0);
   const [idempotencyKey, setIdempotencyKey] = useState('');
   const [payload, setPayload] = useState('{"limit": 5000}');
@@ -32,14 +38,14 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({ isOpen, onClose,
       setName('');
       setJobType('COMPUTE');
       setPriority(0);
-      setMaxAttempts(3);
+      setMaxAttempts(defaultMaxAttempts);
       setDelaySeconds(0);
       setIdempotencyKey('');
       setPayload('{"limit": 5000}');
       setError(null);
       setSubmitting(false);
     }
-  }, [isOpen]);
+  }, [isOpen, defaultMaxAttempts]);
 
   if (!isOpen) return null;
 

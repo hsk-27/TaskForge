@@ -9,11 +9,11 @@ import com.taskforge.dto.response.JobAttemptResponse;
 import com.taskforge.dto.response.JobDagResponse;
 import com.taskforge.dto.response.JobEventResponse;
 import com.taskforge.dto.response.JobResponse;
+import com.taskforge.dto.response.PagedResponse;
 import com.taskforge.service.JobService;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
-import org.springframework.data.domain.Page;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.data.domain.Sort;
@@ -71,7 +71,7 @@ public class JobController {
 
     @GetMapping
     @Operation(summary = "List jobs with pagination, sorting, and filtering")
-    public ResponseEntity<Page<JobResponse>> listJobs(
+    public ResponseEntity<PagedResponse<JobResponse>> listJobs(
             @RequestParam(required = false) JobStatus status,
             @RequestParam(required = false) JobType jobType,
             @RequestParam(required = false) String search,
@@ -86,7 +86,7 @@ public class JobController {
         Sort.Direction validDirection = direction != null ? direction : Sort.Direction.DESC;
         Pageable pageable = PageRequest.of(boundedPage, boundedSize, Sort.by(validDirection, validSortBy));
         String cleanSearch = (search != null && !search.trim().isEmpty()) ? search.trim() : null;
-        return ResponseEntity.ok(jobService.listJobs(status, jobType, cleanSearch, pageable));
+        return ResponseEntity.ok(PagedResponse.from(jobService.listJobs(status, jobType, cleanSearch, pageable)));
     }
 
     @GetMapping("/{id}")
@@ -127,14 +127,14 @@ public class JobController {
 
     @GetMapping("/dlq")
     @Operation(summary = "List permanently failed jobs (Dead Letter Queue)")
-    public ResponseEntity<Page<JobResponse>> getDlq(
+    public ResponseEntity<PagedResponse<JobResponse>> getDlq(
             @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "20") int size
     ) {
         int boundedPage = Math.max(0, page);
         int boundedSize = Math.max(1, Math.min(100, size));
         Pageable pageable = PageRequest.of(boundedPage, boundedSize, Sort.by(Sort.Direction.DESC, "createdAt"));
-        return ResponseEntity.ok(jobService.getDlq(pageable));
+        return ResponseEntity.ok(PagedResponse.from(jobService.getDlq(pageable)));
     }
 
     @PostMapping("/dlq/replay")

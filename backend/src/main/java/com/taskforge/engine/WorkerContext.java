@@ -42,11 +42,15 @@ public class WorkerContext {
     }
 
     public void recordJobFinished(boolean success, long durationMs) {
+        recordJobFinished(success, false, durationMs);
+    }
+
+    public void recordJobFinished(boolean success, boolean cancelled, long durationMs) {
         totalProcessed.incrementAndGet();
-        if (!success) {
+        if (!success && !cancelled) {
             totalFailed.incrementAndGet();
         }
-        totalExecutionTimeMs.addAndGet(durationMs);
+        totalExecutionTimeMs.addAndGet(Math.max(0L, durationMs));
     }
 
     public void setIdle() {

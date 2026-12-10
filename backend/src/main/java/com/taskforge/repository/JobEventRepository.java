@@ -10,5 +10,6 @@ import java.util.List;
 public interface JobEventRepository extends JpaRepository<JobEvent, Long> {
     List<JobEvent> findByJobIdOrderByCreatedAtDesc(String jobId);
     List<JobEvent> findByJobIdOrderByCreatedAtAsc(String jobId);
+    List<JobEvent> findByJobIdInOrderByCreatedAtAsc(List<String> jobIds);
     List<JobEvent> findTop50ByOrderByCreatedAtDesc();
 }

@@ -50,6 +50,12 @@ class JobControllerIntegrationTest {
     @Autowired
     private com.taskforge.engine.ExecutionEngine executionEngine;
 
+    @Autowired
+    private com.taskforge.config.EngineProperties engineProperties;
+
+    @Autowired
+    private com.taskforge.metrics.MetricsService metricsService;
+
     @BeforeEach
     void setUp() {
         executionEngine.setPaused(true);
@@ -399,6 +405,31 @@ class JobControllerIntegrationTest {
         org.junit.jupiter.api.Assertions.assertFalse(exportResp.contains("sk-secret1234567890abcdef"));
         org.junit.jupiter.api.Assertions.assertFalse(exportResp.contains("TopSecret99"));
         org.junit.jupiter.api.Assertions.assertTrue(exportResp.contains("[REDACTED]"));
+
+        String escapedKvPayload = "{\"password\":123456,\"note\":\"token=\\\"quotedSecret99\\\" Authorization: ApiKey apiKey789\",\"durationMs\":30}";
+        CreateJobRequest escapedRequest = new CreateJobRequest("Escaped Secret Audit Task", JobType.COMPUTE, 1, escapedKvPayload, 2);
+
+        String escapedCreateResp = mockMvc.perform(post("/api/v1/jobs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(escapedRequest)))
+                .andExpect(status().isCreated())
+                .andReturn().getResponse().getContentAsString();
+
+        String createdPayloadText = objectMapper.readTree(escapedCreateResp).get("payload").asText();
+        org.junit.jupiter.api.Assertions.assertFalse(createdPayloadText.contains("123456"));
+        org.junit.jupiter.api.Assertions.assertFalse(escapedCreateResp.contains("quotedSecret99"));
+        org.junit.jupiter.api.Assertions.assertFalse(escapedCreateResp.contains("apiKey789"));
+        JsonNode createdPayloadNode = objectMapper.readTree(createdPayloadText);
+        assertEquals("[REDACTED]", createdPayloadNode.get("password").asText());
+        assertEquals("token=\"[REDACTED]\" Authorization: ApiKey [REDACTED]", createdPayloadNode.get("note").asText());
+        assertEquals(30, createdPayloadNode.get("durationMs").asInt());
+
+        String escapedExportResp = mockMvc.perform(get("/api/v1/jobs/export"))
+                .andExpect(status().isOk())
+                .andReturn().getResponse().getContentAsString();
+
+        org.junit.jupiter.api.Assertions.assertFalse(escapedExportResp.contains("quotedSecret99"));
+        org.junit.jupiter.api.Assertions.assertFalse(escapedExportResp.contains("apiKey789"));
     }
 
     @Test
@@ -416,5 +447,172 @@ class JobControllerIntegrationTest {
 
         org.junit.jupiter.api.Assertions.assertFalse(badJsonResp.contains("com.fasterxml.jackson"));
         org.junit.jupiter.api.Assertions.assertTrue(badJsonResp.contains("Malformed request payload"));
+    }
+
+    @Test
+    void testEnginePropertiesMaxAttemptsAppliedWhenOmittedInRequests() throws Exception {
+        int originalMaxAttempts = engineProperties.getMaxAttempts();
+        try {
+            mockMvc.perform(post("/api/v1/engine/settings")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"maxAttempts\":7}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.maxAttempts").value(7));
+
+            mockMvc.perform(post("/api/v1/jobs")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"Default-MaxAttempts-Single\",\"jobType\":\"COMPUTE\"}"))
+                    .andExpect(status().isCreated())
+                    .andExpect(jsonPath("$.maxAttempts").value(7));
+
+            String batchResp = mockMvc.perform(post("/api/v1/jobs/batch")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"count\":2,\"prefix\":\"default-ma\",\"jobType\":\"COMPUTE\"}"))
+                    .andExpect(status().isAccepted())
+                    .andReturn().getResponse().getContentAsString();
+            String firstBatchId = objectMapper.readTree(batchResp).get("jobIds").get(0).asText();
+            assertEquals(7, jobRepository.findById(firstBatchId).orElseThrow().getMaxAttempts());
+        } finally {
+            engineProperties.setMaxAttempts(originalMaxAttempts);
+        }
+    }
+
+    @Test
+    void testDagSubmissionChecksReadinessAndCyclesAndGuardsRetry() throws Exception {
+        // Missing parent returns FAILED directly (not stale QUEUED)
+        mockMvc.perform(post("/api/v1/jobs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Missing-Parent-Immediate\",\"jobType\":\"COMPUTE\",\"payload\":\"{\\\"dependsOnJobId\\\":\\\"does-not-exist\\\"}\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("FAILED"));
+
+        // Delayed job with FAILED parent also aborts immediately
+        Job failedParent = new Job("Failed-Parent", JobType.FAILURE_DEMO, 0, "{}", 1);
+        failedParent.markRunning("w1", null);
+        failedParent.markFailed("Boom", null);
+        jobRepository.save(failedParent);
+
+        mockMvc.perform(post("/api/v1/jobs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Delayed-Child-Dead-Parent\",\"jobType\":\"COMPUTE\",\"delaySeconds\":30,\"payload\":\"{\\\"dependsOnJobId\\\":\\\"" + failedParent.getId() + "\\\"}\"}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.status").value("FAILED"));
+
+        // Sequential batch preserves custom payload on steps 2..N
+        String seqResp = mockMvc.perform(post("/api/v1/jobs/batch")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"count\":3,\"prefix\":\"custom-seq\",\"jobType\":\"FAILURE_DEMO\",\"isSequential\":true,\"payload\":\"{\\\"mode\\\":\\\"failUntilAttempt\\\",\\\"failUntilAttempt\\\":3}\"}"))
+                .andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        JsonNode seqIds = objectMapper.readTree(seqResp).get("jobIds");
+        Job step2 = jobRepository.findById(seqIds.get(1).asText()).orElseThrow();
+        org.junit.jupiter.api.Assertions.assertTrue(step2.getPayload().contains("failUntilAttempt"));
+        org.junit.jupiter.api.Assertions.assertTrue(step2.getPayload().contains(seqIds.get(0).asText()));
+
+        // Retrying a child whose parent is FAILED returns 409 Conflict instead of fake 200
+        Job failedChild = new Job("Failed-Child", JobType.COMPUTE, 0,
+                "{\"dependsOnJobId\":\"" + failedParent.getId() + "\"}", 1);
+        failedChild.markFailed("Prerequisite failed", null);
+        jobRepository.save(failedChild);
+
+        mockMvc.perform(post("/api/v1/jobs/" + failedChild.getId() + "/retry"))
+                .andExpect(status().isConflict());
+
+        // DLQ replay handles failed parent + child in a single pass without re-failing child
+        // (4 total FAILED jobs exist from the checks above: Missing-Parent-Immediate, Delayed-Child-Dead-Parent, failedParent, failedChild)
+        mockMvc.perform(post("/api/v1/jobs/dlq/replay"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.replayedCount").value(4));
+        assertEquals(JobStatus.QUEUED, jobRepository.findById(failedParent.getId()).orElseThrow().getStatus());
+        assertEquals(JobStatus.QUEUED, jobRepository.findById(failedChild.getId()).orElseThrow().getStatus());
+        assertEquals(JobStatus.FAILED, jobRepository.findById(
+                jobRepository.findAll().stream()
+                        .filter(j -> "Missing-Parent-Immediate".equals(j.getName()))
+                        .findFirst().orElseThrow().getId()
+        ).orElseThrow().getStatus());
+
+        // Cyclic DAG reference detected -> 400 Bad Request
+        Job nodeA = new Job("Node-A", JobType.COMPUTE, 0, "{\"dependsOnJobId\":\"cycle-b\"}", 1);
+        nodeA.setId("cycle-a");
+        Job nodeB = new Job("Node-B", JobType.COMPUTE, 0, "{\"dependsOnJobId\":\"cycle-a\"}", 1);
+        nodeB.setId("cycle-b");
+        jobRepository.saveAll(List.of(nodeA, nodeB));
+
+        mockMvc.perform(post("/api/v1/jobs")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Cycle-Child\",\"jobType\":\"COMPUTE\",\"payload\":\"{\\\"dependsOnJobId\\\":\\\"cycle-a\\\"}\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.message", containsString("Cyclic DAG")));
+    }
+
+    @Test
+    void testPurgeSkipsActiveDagParentAndMetricsAndTypeMismatchValidation() throws Exception {
+        // Active QUEUED child protects SUCCEEDED parent during purgeTerminalJobs
+        Job succeededParent = new Job("Succeeded-Parent", JobType.COMPUTE, 0, "{}", 1);
+        succeededParent.markRunning("w1", null);
+        succeededParent.markSucceeded(null);
+        jobRepository.save(succeededParent);
+
+        Job queuedChild = new Job("Queued-Child", JobType.COMPUTE, 0,
+                "{\"dependsOnJobId\":\"" + succeededParent.getId() + "\"}", 1);
+        jobRepository.save(queuedChild);
+
+        Job unrelatedFailed = new Job("Unrelated-Failed", JobType.COMPUTE, 0, "{}", 1);
+        unrelatedFailed.markRunning("w1", null);
+        unrelatedFailed.markFailed("Err", null);
+        jobRepository.save(unrelatedFailed);
+
+        mockMvc.perform(delete("/api/v1/jobs/bulk/terminal"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.purgedCount").value(1));
+
+        org.junit.jupiter.api.Assertions.assertTrue(jobRepository.existsById(succeededParent.getId()));
+        org.junit.jupiter.api.Assertions.assertFalse(jobRepository.existsById(unrelatedFailed.getId()));
+
+        // Throughput excludes FAILED and CANCELLED jobs
+        Job cancelledJob = new Job("Cancelled-Metric", JobType.COMPUTE, 0, "{}", 1);
+        cancelledJob.markCancelled();
+        jobRepository.save(cancelledJob);
+        assertEquals(1.0, metricsService.getMetrics().throughputPerMinute());
+
+        // Type mismatch query param returns 400 Bad Request instead of 500
+        mockMvc.perform(get("/api/v1/jobs").param("status", "NOT_A_STATUS"))
+                .andExpect(status().isBadRequest());
+
+        // Manual retry clears stale workerId and queueWaitDurationMs
+        Job retryable = new Job("Retry-Clear-Fields", JobType.COMPUTE, 0, "{}", 1);
+        retryable.markRunning("worker-99", java.time.Instant.now());
+        retryable.markFailed("Err", java.time.Instant.now());
+        jobRepository.save(retryable);
+        assertNotNull(retryable.getWorkerId());
+        assertNotNull(retryable.getQueueWaitDurationMs());
+        mockMvc.perform(post("/api/v1/jobs/" + retryable.getId() + "/retry"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.workerId").doesNotExist())
+                .andExpect(jsonPath("$.queueWaitDurationMs").doesNotExist());
+
+        // BatchJobRequest enforces @Min/@Max priority and @Size on prefix
+        mockMvc.perform(post("/api/v1/jobs/batch")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"count\":2,\"prefix\":\"ok\",\"priority\":99}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.priority").isNotEmpty());
+
+        String longPrefix = "p".repeat(105);
+        mockMvc.perform(post("/api/v1/jobs/batch")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"count\":2,\"prefix\":\"" + longPrefix + "\"}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.errors.prefix").isNotEmpty());
+
+        // Sequential batch step 1 ignores stray dependsOnJobId in custom payload
+        String seqResp = mockMvc.perform(post("/api/v1/jobs/batch")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"count\":2,\"prefix\":\"clean-seq\",\"jobType\":\"COMPUTE\",\"isSequential\":true,\"payload\":\"{\\\"dependsOnJobId\\\":\\\"bogus-id\\\",\\\"limit\\\":1000}\"}"))
+                .andExpect(status().isAccepted())
+                .andReturn().getResponse().getContentAsString();
+        String step1Id = objectMapper.readTree(seqResp).get("jobIds").get(0).asText();
+        Job step1 = jobRepository.findById(step1Id).orElseThrow();
+        org.junit.jupiter.api.Assertions.assertFalse(step1.getPayload().contains("bogus-id"));
     }
 }

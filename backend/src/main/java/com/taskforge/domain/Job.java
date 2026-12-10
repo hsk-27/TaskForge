@@ -53,6 +53,9 @@ public class Job {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
+    @Column(name = "queued_at")
+    private Instant queuedAt;
+
     @Column(name = "scheduled_execution_at")
     private Instant scheduledExecutionAt;
 
@@ -102,6 +105,7 @@ public class Job {
         this.priority = priority;
         this.payload = payload;
         this.createdAt = Instant.now();
+        this.queuedAt = this.createdAt;
         this.attemptCount = 0;
         this.maxAttempts = Math.max(1, maxAttempts);
         this.idempotencyKey = idempotencyKey;
@@ -120,8 +124,9 @@ public class Job {
         this.workerId = workerId;
         this.attemptCount++;
         this.startedAt = timestamp != null ? timestamp : Instant.now();
-        if (this.queueWaitDurationMs == null && this.createdAt != null) {
-            this.queueWaitDurationMs = Duration.between(this.createdAt, this.startedAt).toMillis();
+        Instant waitStart = this.queuedAt != null ? this.queuedAt : this.createdAt;
+        if (this.queueWaitDurationMs == null && waitStart != null) {
+            this.queueWaitDurationMs = Math.max(0L, Duration.between(waitStart, this.startedAt).toMillis());
         }
     }
 
@@ -129,7 +134,7 @@ public class Job {
         transitionTo(JobStatus.SUCCEEDED);
         this.completedAt = timestamp != null ? timestamp : Instant.now();
         if (this.startedAt != null) {
-            this.executionDurationMs = Duration.between(this.startedAt, this.completedAt).toMillis();
+            this.executionDurationMs = Math.max(0L, Duration.between(this.startedAt, this.completedAt).toMillis());
         }
         this.lastErrorMessage = null;
     }
@@ -139,7 +144,7 @@ public class Job {
         this.lastErrorMessage = errorMessage;
         this.completedAt = timestamp != null ? timestamp : Instant.now();
         if (this.startedAt != null) {
-            this.executionDurationMs = Duration.between(this.startedAt, this.completedAt).toMillis();
+            this.executionDurationMs = Math.max(0L, Duration.between(this.startedAt, this.completedAt).toMillis());
         }
     }
 
@@ -148,21 +153,45 @@ public class Job {
         this.lastErrorMessage = errorMessage;
         this.scheduledExecutionAt = nextScheduledAt;
         if (this.startedAt != null) {
-            this.executionDurationMs = Duration.between(this.startedAt, Instant.now()).toMillis();
+            this.executionDurationMs = Math.max(0L, Duration.between(this.startedAt, Instant.now()).toMillis());
         }
+    }
+
+    public void markInterruptedForRetry(String errorMessage, Instant nextScheduledAt) {
+        transitionTo(JobStatus.RETRY_WAIT);
+        this.lastErrorMessage = errorMessage;
+        this.scheduledExecutionAt = nextScheduledAt;
+        this.executionDurationMs = null;
+    }
+
+    public void markInterruptedFailed(String errorMessage, Instant timestamp) {
+        transitionTo(JobStatus.FAILED);
+        this.lastErrorMessage = errorMessage;
+        this.completedAt = timestamp != null ? timestamp : Instant.now();
+        this.executionDurationMs = null;
     }
 
     public void markRequeued() {
         transitionTo(JobStatus.QUEUED);
         this.scheduledExecutionAt = null;
         this.startedAt = null;
+        if (this.queuedAt == null) {
+            this.queuedAt = Instant.now();
+        }
     }
 
     public void markCancelled() {
+        markCancelled(null);
+    }
+
+    public void markCancelled(String reason) {
         transitionTo(JobStatus.CANCELLED);
         this.completedAt = Instant.now();
+        if (reason != null && !reason.isBlank()) {
+            this.lastErrorMessage = reason;
+        }
         if (this.startedAt != null && this.executionDurationMs == null) {
-            this.executionDurationMs = Duration.between(this.startedAt, this.completedAt).toMillis();
+            this.executionDurationMs = Math.max(0L, Duration.between(this.startedAt, this.completedAt).toMillis());
         }
     }
 
@@ -172,11 +201,14 @@ public class Job {
                     "Only FAILED or CANCELLED jobs can be reset for retry. Current status: " + this.status);
         }
         this.status = JobStatus.QUEUED;
+        this.queuedAt = Instant.now();
         this.scheduledExecutionAt = null;
         this.startedAt = null;
         this.completedAt = null;
         this.lastErrorMessage = null;
+        this.workerId = null;
         this.executionDurationMs = null;
+        this.queueWaitDurationMs = null;
         if (this.attemptCount >= this.maxAttempts) {
             this.maxAttempts = this.attemptCount + 3;
         }
@@ -236,6 +268,14 @@ public class Job {
 
     public void setCreatedAt(Instant createdAt) {
         this.createdAt = createdAt;
+    }
+
+    public Instant getQueuedAt() {
+        return queuedAt;
+    }
+
+    public void setQueuedAt(Instant queuedAt) {
+        this.queuedAt = queuedAt;
     }
 
     public Instant getScheduledExecutionAt() {

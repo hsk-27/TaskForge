@@ -31,7 +31,7 @@ public interface JobRepository extends JpaRepository<Job, String>, JpaSpecificat
 
     List<Job> findByStatusAndStartedAtBefore(JobStatus status, Instant cutoff);
 
-    @Query("SELECT j FROM Job j WHERE j.payload LIKE CONCAT('%', :parentJobId, '%')")
+    @Query("SELECT j FROM Job j WHERE j.payload IS NOT NULL AND j.payload LIKE '%dependsOnJobId%' AND j.payload LIKE CONCAT('%', :parentJobId, '%')")
     List<Job> findDependentJobs(@Param("parentJobId") String parentJobId);
 
     Optional<Job> findByIdempotencyKey(String idempotencyKey);
@@ -39,6 +39,8 @@ public interface JobRepository extends JpaRepository<Job, String>, JpaSpecificat
     long countByStatus(JobStatus status);
 
     long countByCompletedAtAfter(Instant cutoff);
+
+    long countByStatusAndCompletedAtAfter(JobStatus status, Instant cutoff);
 
     @Query("SELECT AVG(j.executionDurationMs) FROM Job j WHERE j.status = 'SUCCEEDED' AND j.executionDurationMs IS NOT NULL")
     Double getAverageExecutionDurationMs();

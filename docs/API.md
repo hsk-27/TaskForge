@@ -152,7 +152,7 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
 ### 1.8 Retry Job
 - **Method**: `POST /api/v1/jobs/{id}/retry`
 - **Response** (`200 OK`): Requeued job with status `QUEUED`.
-- **Error**: `409 Conflict` if job is not in `FAILED` or `CANCELLED` state.
+- **Error**: `409 Conflict` if job is not in `FAILED` or `CANCELLED` state, or if its DAG prerequisite is missing, `FAILED`, or `CANCELLED`.
 
 ### 1.9 Bulk Cancel Pending Jobs
 - **Method**: `POST /api/v1/jobs/bulk/cancel`
@@ -170,10 +170,10 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
 ```json
 {
   "purgedCount": 84,
-  "message": "Purged 84 terminal jobs"
+  "message": "Purged 84 completed job records"
 }
 ```
-*Note: Cascading deletion cleans up associated execution attempts and lifecycle audit event records at the database level.*
+*Note: Cascading deletion cleans up associated execution attempts and lifecycle audit event records at the database level. Terminal prerequisite jobs referenced by active non-terminal DAG children are preserved automatically.*
 
 ---
 
@@ -186,10 +186,16 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
 {
   "isRunning": true,
   "isPaused": false,
+  "ecoMode": true,
   "workerCount": 4,
   "activeWorkers": 2,
   "queueSize": 18,
   "queueCapacity": 100,
+  "jvmUsedMemoryMb": 48,
+  "jvmMaxMemoryMb": 256,
+  "availableProcessors": 8,
+  "maxAttempts": 3,
+  "baseBackoffMs": 1000,
   "workers": [
     {
       "workerId": "taskforge-worker-0",
@@ -197,11 +203,21 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
       "currentJobId": "e30dcda7...",
       "currentJobName": "sim-batch-001",
       "attemptNumber": 1,
-      "elapsedMs": 45
+      "elapsedMs": 45,
+      "progressPercent": 60,
+      "currentStage": "Transferring payloads",
+      "totalProcessed": 12,
+      "totalFailed": 0,
+      "avgDurationMs": 82.4
     },
     {
       "workerId": "taskforge-worker-1",
-      "state": "IDLE"
+      "state": "IDLE",
+      "progressPercent": 0,
+      "currentStage": "",
+      "totalProcessed": 11,
+      "totalFailed": 0,
+      "avgDurationMs": 79.1
     }
   ]
 }
@@ -262,13 +278,14 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
   - `JOB_EVENT`: Payload containing `JobLifecycleEvent`:
 ```json
 {
+  "id": 104,
   "jobId": "e30dcda7-5757-4148-8df0-7d6f51bfd0be",
   "jobName": "sim-batch-001",
   "eventType": "JOB_STARTED",
   "status": "RUNNING",
   "message": "Execution attempt #1 started by taskforge-worker-2",
   "workerId": "taskforge-worker-2",
-  "timestamp": "2026-10-18T12:00:01Z"
+  "createdAt": "2026-10-18T12:00:01Z"
 }
 ```
 
@@ -297,7 +314,7 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
       "id": "REPLAY_DLQ",
       "label": "Replay All in DLQ",
       "description": "Re-enqueue all terminal failed jobs for execution",
-      "endpoint": "/api/v1/jobs/replay-dlq",
+      "endpoint": "/api/v1/jobs/dlq/replay",
       "httpMethod": "POST"
     }
   ],

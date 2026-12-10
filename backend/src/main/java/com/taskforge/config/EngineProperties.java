@@ -6,16 +6,16 @@ import org.springframework.stereotype.Component;
 @Component
 @ConfigurationProperties(prefix = "taskforge.engine")
 public class EngineProperties {
-    private int workerCount = 2;
-    private int queueCapacity = 100;
-    private boolean ecoMode = true;
-    private int maxAttempts = 3;
-    private long baseBackoffMs = 1000;
-    private long maxBackoffMs = 30000;
-    private double jitterFactor = 0.1;
-    private int drainTimeoutSeconds = 15;
-    private int staleJobTimeoutMinutes = 5;
-    private long pollIntervalMs = 200;
+    private volatile int workerCount = 2;
+    private volatile int queueCapacity = 100;
+    private volatile boolean ecoMode = true;
+    private volatile int maxAttempts = 3;
+    private volatile long baseBackoffMs = 1000;
+    private volatile long maxBackoffMs = 30000;
+    private volatile double jitterFactor = 0.1;
+    private volatile int drainTimeoutSeconds = 15;
+    private volatile int staleJobTimeoutMinutes = 5;
+    private volatile long pollIntervalMs = 200;
 
     public int getWorkerCount() {
         return workerCount;

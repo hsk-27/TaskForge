@@ -36,8 +36,8 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
 }) => {
   const [workerCount, setWorkerCount] = useState(status?.workerCount ?? 2);
   const [queueCapacity, setQueueCapacity] = useState(status?.queueCapacity ?? 100);
-  const [maxAttempts, setMaxAttempts] = useState(3);
-  const [baseBackoffMs, setBaseBackoffMs] = useState(1000);
+  const [maxAttempts, setMaxAttempts] = useState(status?.maxAttempts ?? 3);
+  const [baseBackoffMs, setBaseBackoffMs] = useState(status?.baseBackoffMs ?? 1000);
   const [scenarioRunning, setScenarioRunning] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
 
@@ -48,7 +48,13 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
     if (status?.queueCapacity !== undefined) {
       setQueueCapacity(status.queueCapacity);
     }
-  }, [status?.workerCount, status?.queueCapacity]);
+    if (status?.maxAttempts !== undefined) {
+      setMaxAttempts(status.maxAttempts);
+    }
+    if (status?.baseBackoffMs !== undefined) {
+      setBaseBackoffMs(status.baseBackoffMs);
+    }
+  }, [status?.workerCount, status?.queueCapacity, status?.maxAttempts, status?.baseBackoffMs]);
 
   const handleApplySettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -152,7 +158,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
             disabled={scenarioRunning}
             onClick={() =>
               runScenario(
-                { count: 40, prefix: 'baseline', failureRate: 0.0, simulatedDurationMs: 50, maxAttempts: 3 },
+                { count: 40, prefix: 'baseline', failureRate: 0.0, simulatedDurationMs: 50, maxAttempts },
                 'Baseline Workload'
               )
             }
@@ -175,7 +181,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
             disabled={scenarioRunning}
             onClick={() =>
               runScenario(
-                { count: 30, prefix: 'flaky-api', jobType: 'FAILURE_DEMO', failureRate: 0.5, simulatedDurationMs: 80, maxAttempts: 3 },
+                { count: 30, prefix: 'flaky-api', jobType: 'FAILURE_DEMO', failureRate: 0.5, simulatedDurationMs: 80, maxAttempts },
                 'Transient Faults 50%'
               )
             }
@@ -191,14 +197,14 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
             <div className="text-[11px] text-amber-400 font-mono mb-1">Scenario 3</div>
             <h4 className="text-sm font-semibold text-amber-300 mb-2">Queue Saturation</h4>
             <p className="text-xs text-zinc-400 leading-relaxed mb-4">
-              Bursts 120 tasks into the bounded queue to trigger explicit HTTP 429 backpressure rejection.
+              Bursts 120 tasks via batch ingress (202 Accepted), saturating the bounded queue buffer and staging excess tasks for drain (single-job POST enforces HTTP 429).
             </p>
           </div>
           <button
             disabled={scenarioRunning}
             onClick={() =>
               runScenario(
-                { count: 120, prefix: 'saturation', failureRate: 0.0, simulatedDurationMs: 150, maxAttempts: 3 },
+                { count: 120, prefix: 'saturation', failureRate: 0.0, simulatedDurationMs: 150, maxAttempts },
                 'Queue Saturation'
               )
             }
@@ -227,7 +233,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
                   jobType: 'FAILURE_DEMO',
                   failureRate: 0.0,
                   simulatedDurationMs: 70,
-                  maxAttempts: 3,
+                  maxAttempts: Math.max(3, maxAttempts),
                   payload: '{"mode":"failUntilAttempt", "failUntilAttempt": 3}',
                 },
                 'Self-Healing Retries'
@@ -308,11 +314,11 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
             </div>
 
             <div>
-              <label className="block text-zinc-300 mb-1 font-medium text-xs">Base Backoff ms (100 - 30000)</label>
+              <label className="block text-zinc-300 mb-1 font-medium text-xs">Base Backoff ms (100 - 60000)</label>
               <input
                 type="number"
                 min="100"
-                max="30000"
+                max="60000"
                 step="100"
                 value={baseBackoffMs}
                 onChange={(e) => setBaseBackoffMs(Number(e.target.value))}

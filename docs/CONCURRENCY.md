@@ -18,17 +18,11 @@ sequenceDiagram
 
     Client->>Controller: POST /api/v1/jobs/batch (100 jobs)
     Controller->>Service: createBatch(request)
-    loop For each job
-        Service->>DB: INSERT into jobs (Status: QUEUED)
-        Service->>Queue: offer(jobId)
-        alt Queue Has Capacity
-            Queue-->>Service: true (Enqueued)
-        else Queue Full (Backpressure)
-            Queue-->>Service: false (Rejected)
-            Service->>SSE: Broadcast QUEUE_BACKPRESSURE
-        end
-    end
-    Service-->>Client: 202 Accepted (Submitted & Enqueued counts)
+    Service->>DB: Persist batch jobs in Transaction
+    DB-->>Service: Commit batch rows
+    Service->>Queue: offer(jobId) post-commit up to capacity
+    Note over Service,Queue: Overflow tasks remain QUEUED in DB for periodic drain
+    Service-->>Client: 202 Accepted (Submitted & Backpressured counts)
 
     loop Worker Thread Loop
         Worker->>Queue: poll(200ms)
@@ -72,10 +66,10 @@ In naive architectures, asynchronous tasks are accepted into unbounded in-memory
 - Cascading database connection pool exhaustion.
 
 **TaskForge Solution**:
-`JobQueue` wraps an `ArrayBlockingQueue<String>` with a hard capacity ceiling (default: 100).
-- When a job is submitted, `queue.offer(jobId)` is invoked.
-- If capacity is reached, `offer` returns `false`, and an explicit `QueueFullException` (HTTP 429 Too Many Requests) is thrown or marked in the batch summary.
-- The database persists the job record, but worker execution is gated until previous jobs finish.
+`JobQueue` guards a priority heap (`PriorityQueue<QueuedJobItem>`) and `HashSet<String>` deduplication index with a single `ReentrantLock` and hard capacity ceiling (default: 100).
+- When a single job is submitted, `queue.offer(jobId, priority)` is invoked post-commit.
+- If capacity is reached on `POST /api/v1/jobs`, `offer` returns `false`, and an explicit `QueueFullException` (HTTP 429 Too Many Requests) is thrown.
+- For batch submissions (`POST /api/v1/jobs/batch`), tasks are persisted cleanly in DB and enqueued up to capacity post-commit; overflow tasks remain `QUEUED` and are drained by `drainPendingDbJobs()`.
 
 ### 2.2 Decoupled Database Transactions
 Holding an active database connection and open transaction during slow I/O or CPU operations is a catastrophic bottleneck in systems engineering:
@@ -89,9 +83,9 @@ Holding an active database connection and open transaction during slow I/O or CP
 
 ### 2.3 Double Claiming Prevention
 If multiple workers concurrently attempt to claim the same job:
-- The claim SQL checks `WHERE id = :id AND status = 'QUEUED'`.
+- `claimJob()` verifies `job.getStatus() == JobStatus.QUEUED` inside `TransactionTemplate` (`PROPAGATION_REQUIRES_NEW`).
 - Optimistic locking checks the `@Version` column.
-- The first worker to commit succeeds; the second worker reads `status != QUEUED` or encounters an optimistic lock failure and safely skips the job without error.
+- The first worker to commit succeeds; any concurrent worker either reads `status != QUEUED` or encounters an optimistic lock failure and safely skips the job without error.
 
 ### 2.4 Jittered Exponential Backoff
 When retrying failed tasks, retrying all failed jobs at exact interval multiples causes synchronized retry bursts (the "thundering herd" problem), re-saturating the system.

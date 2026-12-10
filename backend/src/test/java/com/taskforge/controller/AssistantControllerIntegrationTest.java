@@ -46,6 +46,9 @@ class AssistantControllerIntegrationTest {
 
     @org.junit.jupiter.api.AfterEach
     void tearDown() {
+        executionEngine.setPaused(true);
+        executionEngine.clearQueue();
+        jobService.clearAllData();
         executionEngine.setPaused(false);
     }
 
@@ -125,6 +128,13 @@ class AssistantControllerIntegrationTest {
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.reply", not(containsString("Action Executed"))));
+
+        ChatRequest tellMe = new ChatRequest("Tell me how to submit a custom job", "DEVELOPER", null);
+        mockMvc.perform(post("/api/v1/assistant/chat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(tellMe)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.reply", not(containsString("Action Executed"))));
     }
 
     @Test
@@ -134,5 +144,17 @@ class AssistantControllerIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$", hasSize(greaterThan(0))))
                 .andExpect(jsonPath("$[0]", containsString("producer-consumer")));
+    }
+
+    @Test
+    void testSreDlqTriageSuggestionRoutesToDlqInsteadOfProducerConsumer() throws Exception {
+        ChatRequest request = new ChatRequest("Triage Dead Letter Queue (DLQ) and root cause errors", "SRE", null);
+
+        mockMvc.perform(post("/api/v1/assistant/chat")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(objectMapper.writeValueAsString(request)))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.persona", is("SRE")))
+                .andExpect(jsonPath("$.reply", containsString("Dead Letter Queue (DLQ) Diagnostics")));
     }
 }

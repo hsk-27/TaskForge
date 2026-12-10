@@ -9,4 +9,5 @@ import java.util.List;
 @Repository
 public interface JobAttemptRepository extends JpaRepository<JobAttempt, String> {
     List<JobAttempt> findByJobIdOrderByAttemptNumberAsc(String jobId);
+    List<JobAttempt> findByJobIdInOrderByAttemptNumberAsc(List<String> jobIds);
 }

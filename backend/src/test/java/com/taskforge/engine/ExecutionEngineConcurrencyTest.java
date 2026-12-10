@@ -5,9 +5,12 @@ import com.taskforge.domain.JobStatus;
 import com.taskforge.domain.JobType;
 import com.taskforge.repository.JobAttemptRepository;
 import com.taskforge.repository.JobRepository;
+import com.taskforge.service.JobService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import java.time.Duration;
@@ -23,6 +26,7 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 
 @SpringBootTest
+@AutoConfigureMockMvc
 class ExecutionEngineConcurrencyTest {
 
     @Autowired
@@ -34,10 +38,23 @@ class ExecutionEngineConcurrencyTest {
     @Autowired
     private JobAttemptRepository attemptRepository;
 
+    @Autowired
+    private JobService jobService;
+
     @BeforeEach
     void setUp() {
-        attemptRepository.deleteAllInBatch();
-        jobRepository.deleteAllInBatch();
+        executionEngine.setPaused(true);
+        executionEngine.clearQueue();
+        jobService.clearAllData();
+        executionEngine.setPaused(false);
+    }
+
+    @AfterEach
+    void tearDown() {
+        executionEngine.setPaused(true);
+        executionEngine.clearQueue();
+        jobService.clearAllData();
+        executionEngine.setPaused(false);
     }
 
     @Test

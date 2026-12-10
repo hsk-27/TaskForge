@@ -95,4 +95,50 @@ class JobQueueTest {
         assertEquals("normal-job", second.getJobId());
         assertEquals(0, second.getPriority());
     }
+
+    @Test
+    void testConcurrentOfferPollRemovePreservesBoundsAndAtomicity() throws Exception {
+        JobQueue queue = new JobQueue(25);
+        int threads = 4;
+        int opsPerThread = 200;
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threads);
+        java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(threads);
+        java.util.concurrent.atomic.AtomicBoolean invariantBroken = new java.util.concurrent.atomic.AtomicBoolean(false);
+
+        for (int t = 0; t < threads; t++) {
+            final int tid = t;
+            pool.submit(() -> {
+                try {
+                    for (int i = 0; i < opsPerThread; i++) {
+                        String id = "job-" + (i % 40);
+                        queue.offer(id, (tid + i) % 5);
+                        int sz = queue.size();
+                        if (sz < 0 || sz > queue.getCapacity()) {
+                            invariantBroken.set(true);
+                        }
+                        if (i % 3 == 0) {
+                            queue.pollItem();
+                        }
+                        if (i % 7 == 0) {
+                            queue.remove(id);
+                        }
+                        if (i % 50 == 0) {
+                            queue.clear();
+                        }
+                    }
+                } finally {
+                    done.countDown();
+                }
+            });
+        }
+
+        assertTrue(done.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        pool.shutdownNow();
+        assertFalse(invariantBroken.get(), "Queue size must never go negative or exceed capacity");
+
+        queue.clear();
+        assertEquals(0, queue.size());
+        assertTrue(queue.offer("fresh-after-clear", 10));
+        assertEquals("fresh-after-clear", queue.poll());
+    }
 }

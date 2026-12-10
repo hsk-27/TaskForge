@@ -28,8 +28,8 @@ flowchart TD
     
     Loop --> AttemptCheck{"job.attemptCount < maxAttempts?"}
     
-    AttemptCheck -- Yes --> Requeue["1. Update status to 'RETRY_WAIT'\n2. Set scheduled_at = now + 2s\n3. Record 'RECOVERED_RETRY' event\n4. Re-enter execution pipeline"]
-    AttemptCheck -- No --> Fail["1. Update status to 'FAILED'\n2. Set completed_at = now\n3. Record 'RECOVERED_FAILED' event\n4. Mark as permanently failed"]
+    AttemptCheck -- Yes --> Requeue["1. Mark attempt 'INTERRUPTED'\n2. Update status to 'RETRY_WAIT'\n3. Set scheduled_execution_at = now + 2s\n4. Record 'RECOVERED_RETRY' event"]
+    AttemptCheck -- No --> Fail["1. Mark attempt 'INTERRUPTED'\n2. Update status to 'FAILED'\n3. Set completed_at = now\n4. Record 'RECOVERED_FAILED' event & cascade DAG"]
     
     Requeue --> Normal
     Fail --> Normal

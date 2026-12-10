@@ -90,16 +90,34 @@ export const App: React.FC = () => {
     }
   }, [statusFilter, typeFilter, searchQuery, currentPage]);
 
-  // Initial load
+  const refreshJobsRef = React.useRef(refreshJobs);
+  useEffect(() => {
+    refreshJobsRef.current = refreshJobs;
+  }, [refreshJobs]);
+
+  // Initial telemetry load + periodic polling (independent of job filter changes)
   useEffect(() => {
     refreshTelemetry();
-    refreshJobs();
     api.getRecentEvents().then(setEvents).catch(console.error);
 
-    // Periodic telemetry refresh
     const interval = setInterval(refreshTelemetry, 3000);
     return () => clearInterval(interval);
-  }, [refreshTelemetry, refreshJobs]);
+  }, [refreshTelemetry]);
+
+  // Refresh jobs whenever active filters/page change
+  useEffect(() => {
+    refreshJobs();
+  }, [refreshJobs]);
+
+  // Cleanup toast timer only on unmount
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current) {
+        clearTimeout(toastTimerRef.current);
+        toastTimerRef.current = null;
+      }
+    };
+  }, []);
 
   // Global Keyboard Shortcuts (Ctrl+K: Command Palette, Ctrl+/: Assistant)
   useEffect(() => {
@@ -126,17 +144,22 @@ export const App: React.FC = () => {
     refreshTimerRef.current = setTimeout(() => {
       refreshTimerRef.current = null;
       refreshTelemetry();
-      refreshJobs();
+      refreshJobsRef.current();
     }, 350);
-  }, [refreshTelemetry, refreshJobs]);
+  }, [refreshTelemetry]);
 
-  // Subscribe to real-time SSE stream with live progress handler
+  // Subscribe to real-time SSE stream with live progress handler (remains stable across filter/page changes)
   useEffect(() => {
     const unsubscribe = api.subscribeToEvents(
       (newEvent) => {
         setSseConnected(true);
-        // Prepend new event immediately to buffer (UI events feed stays responsive)
-        setEvents((prev) => [newEvent, ...prev.slice(0, 49)]);
+        // Prepend new event immediately to buffer, deduplicating by ID
+        setEvents((prev) => {
+          if (newEvent.id != null) {
+            return [newEvent, ...prev.filter((e) => e.id !== newEvent.id)].slice(0, 50);
+          }
+          return [newEvent, ...prev.slice(0, 49)];
+        });
 
         // Audio chime on milestone events
         if (newEvent.eventType === 'JOB_SUCCEEDED') {
@@ -155,7 +178,7 @@ export const App: React.FC = () => {
         setSseConnected(true);
         api.getRecentEvents().then(setEvents).catch(() => {});
         refreshTelemetry();
-        refreshJobs();
+        refreshJobsRef.current();
       },
       // Real-time progress updates handler
       (progress) => {
@@ -185,12 +208,8 @@ export const App: React.FC = () => {
         clearTimeout(refreshTimerRef.current);
         refreshTimerRef.current = null;
       }
-      if (toastTimerRef.current) {
-        clearTimeout(toastTimerRef.current);
-        toastTimerRef.current = null;
-      }
     };
-  }, [scheduleThrottledRefresh, refreshTelemetry, refreshJobs]);
+  }, [scheduleThrottledRefresh, refreshTelemetry]);
 
   // Handlers
   const handleTogglePause = async () => {
@@ -255,10 +274,14 @@ export const App: React.FC = () => {
 
   const handleRetryJob = async (id: string) => {
     try {
-      await api.retryJob(id);
+      const retried = await api.retryJob(id);
       refreshJobs();
       refreshTelemetry();
-      notify('Job re-queued for execution', 'success');
+      if (retried.status === 'FAILED' || retried.status === 'CANCELLED') {
+        notify(`Job could not be queued (status: ${retried.status})`, 'error');
+      } else {
+        notify('Job re-queued for execution', 'success');
+      }
     } catch (err: any) {
       notify(`Failed to retry job: ${err.message}`, 'error');
       throw err;
@@ -403,6 +426,7 @@ export const App: React.FC = () => {
                 typeFilter={typeFilter}
                 searchQuery={searchQuery}
                 currentPage={currentPage}
+                defaultMaxAttempts={status?.maxAttempts}
                 onFilterChange={handleFilterChange}
                 onRefresh={() => {
                   refreshTelemetry();
@@ -444,11 +468,13 @@ export const App: React.FC = () => {
 
       <CreateJobModal
         isOpen={isCreateOpen}
+        defaultMaxAttempts={status?.maxAttempts}
         onClose={() => setIsCreateOpen(false)}
         onSubmit={handleCreateJob}
       />
       <BatchSubmitModal
         isOpen={isBatchOpen}
+        defaultMaxAttempts={status?.maxAttempts}
         onClose={() => setIsBatchOpen(false)}
         onSubmit={async (batch) => {
           await handleBatchSubmit(batch);
@@ -464,7 +490,7 @@ export const App: React.FC = () => {
             jobType: undefined,
             failureRate: 0.1,
             simulatedDurationMs: 80,
-            maxAttempts: 3,
+            maxAttempts: status?.maxAttempts,
             isSequential,
           }).catch((err: any) => notify(`Batch dispatch error: ${err.message}`, 'error'));
         }}

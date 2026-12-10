@@ -1,16 +1,27 @@
 package com.taskforge.handler;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taskforge.domain.Job;
 import com.taskforge.domain.JobType;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.util.Random;
 
-/**
- * Simulates processing a batch of structured data records with statistical aggregation.
- */
 @Component
 public class DataProcessingJobHandler implements JobHandler {
+
+    private final ObjectMapper objectMapper;
+
+    public DataProcessingJobHandler() {
+        this(new ObjectMapper());
+    }
+
+    @Autowired
+    public DataProcessingJobHandler(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+    }
 
     @Override
     public JobType supportsType() {
@@ -24,7 +35,14 @@ public class DataProcessingJobHandler implements JobHandler {
 
     @Override
     public JobExecutionResult execute(Job job, String workerId, JobProgressListener progressListener) throws Exception {
+        JsonNode node = WorkloadPayloadHelper.parseJson(objectMapper, job.getPayload());
         int records = 2500;
+        if (node != null && node.has("records")) {
+            records = Math.min(50000, Math.max(100, node.get("records").asInt(2500)));
+        }
+        Integer targetDurationMs = WorkloadPayloadHelper.extractOptionalDurationMs(node);
+        long startTime = System.currentTimeMillis();
+
         Random rng = new Random(job.getId().hashCode());
 
         if (progressListener != null) {
@@ -50,6 +68,19 @@ public class DataProcessingJobHandler implements JobHandler {
                 int pct = Math.min(95, 20 + (int) (((long) i * 75) / records));
                 progressListener.onProgress(pct, "Aggregating metrics (" + i + "/" + records + ")");
             }
+        }
+
+        if (targetDurationMs != null) {
+            long elapsed = System.currentTimeMillis() - startTime;
+            long remaining = targetDurationMs - elapsed;
+            if (remaining > 0) {
+                WorkloadPayloadHelper.sleepInterruptibly(remaining);
+            }
+        }
+
+        String rateFailure = WorkloadPayloadHelper.checkFailureRate(job, node);
+        if (rateFailure != null) {
+            return JobExecutionResult.failure(rateFailure);
         }
 
         double mean = sum / records;

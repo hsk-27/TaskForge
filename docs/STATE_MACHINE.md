@@ -9,7 +9,8 @@ stateDiagram-v2
     [*] --> QUEUED : Job Created (API / Batch)
     
     QUEUED --> RUNNING : Claimed by Worker Thread
-    QUEUED --> CANCELLED : Operator Cancellation
+    QUEUED --> FAILED : Prerequisite Failure / Missing Parent
+    QUEUED --> CANCELLED : Operator / Cascade Cancellation
     
     RUNNING --> SUCCEEDED : Handler Success (Terminal)
     RUNNING --> FAILED : Attempts Exhausted (Terminal)
@@ -17,7 +18,8 @@ stateDiagram-v2
     RUNNING --> CANCELLED : Cooperative Cancellation (Terminal)
     
     RETRY_WAIT --> QUEUED : Backoff Delay Elapsed
-    RETRY_WAIT --> CANCELLED : Operator Cancellation (Terminal)
+    RETRY_WAIT --> FAILED : Prerequisite Failure / Crash Recovery Exhausted
+    RETRY_WAIT --> CANCELLED : Operator / Cascade Cancellation (Terminal)
     
     SUCCEEDED --> [*]
     FAILED --> [*]
@@ -43,9 +45,9 @@ stateDiagram-v2
 
 | From \ To | `QUEUED` | `RUNNING` | `RETRY_WAIT` | `SUCCEEDED` | `FAILED` | `CANCELLED` |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
-| **`QUEUED`** | — | **VALID** | Invalid | Invalid | Invalid | **VALID** |
+| **`QUEUED`** | — | **VALID** | Invalid | Invalid | **VALID** | **VALID** |
 | **`RUNNING`** | Invalid | — | **VALID** | **VALID** | **VALID** | **VALID** |
-| **`RETRY_WAIT`** | **VALID** | Invalid | — | Invalid | Invalid | **VALID** |
+| **`RETRY_WAIT`** | **VALID** | Invalid | — | Invalid | **VALID** | **VALID** |
 | **`SUCCEEDED`** | Invalid | Invalid | Invalid | — | Invalid | Invalid |
 | **`FAILED`** | Invalid* | Invalid | Invalid | Invalid | — | Invalid |
 | **`CANCELLED`** | Invalid* | Invalid | Invalid | Invalid | Invalid | — |

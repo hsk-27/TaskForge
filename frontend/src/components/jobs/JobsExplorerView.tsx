@@ -26,6 +26,7 @@ interface JobsExplorerViewProps {
   typeFilter?: string;
   searchQuery: string;
   currentPage: number;
+  defaultMaxAttempts?: number;
   onFilterChange: (status?: string, type?: string, search?: string, page?: number) => void;
   onRefresh?: () => void;
   onNotify?: (text: string, tone?: 'info' | 'success' | 'error') => void;
@@ -42,6 +43,7 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
   typeFilter,
   searchQuery,
   currentPage,
+  defaultMaxAttempts,
   onFilterChange,
   onRefresh,
   onNotify,
@@ -58,6 +60,7 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
   const [exporting, setExporting] = useState(false);
   const [cancellingPending, setCancellingPending] = useState(false);
   const [purgingTerminal, setPurgingTerminal] = useState(false);
+  const [rowBusyId, setRowBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     setSearchVal(searchQuery);
@@ -338,8 +341,18 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
 
                         {(job.status === 'QUEUED' || job.status === 'RUNNING' || job.status === 'RETRY_WAIT') && (
                           <button
-                            onClick={() => onCancelJob(job.id)}
-                            className="px-2.5 py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 rounded text-[11px] font-medium transition-colors"
+                            disabled={rowBusyId === job.id}
+                            onClick={async () => {
+                              setRowBusyId(job.id);
+                              try {
+                                await onCancelJob(job.id);
+                              } catch {
+                                // Toast handled upstream
+                              } finally {
+                                setRowBusyId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 bg-rose-500/10 hover:bg-rose-500/20 text-rose-400 border border-rose-500/30 rounded text-[11px] font-medium transition-colors disabled:opacity-50"
                             title={job.status === 'RUNNING' ? 'Interrupt running worker thread immediately' : 'Cancel queued job'}
                           >
                             {job.status === 'RUNNING' ? 'Interrupt' : 'Cancel'}
@@ -348,8 +361,18 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
 
                         {(job.status === 'FAILED' || job.status === 'CANCELLED') && (
                           <button
-                            onClick={() => onRetryJob(job.id)}
-                            className="px-2.5 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded text-[11px] font-medium transition-colors"
+                            disabled={rowBusyId === job.id}
+                            onClick={async () => {
+                              setRowBusyId(job.id);
+                              try {
+                                await onRetryJob(job.id);
+                              } catch {
+                                // Toast handled upstream
+                              } finally {
+                                setRowBusyId(null);
+                              }
+                            }}
+                            className="px-2.5 py-1 bg-amber-500/10 hover:bg-amber-500/20 text-amber-400 border border-amber-500/30 rounded text-[11px] font-medium transition-colors disabled:opacity-50"
                             title="Manually retry job"
                           >
                             Retry
@@ -418,6 +441,7 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
       {isCreateOpen && (
         <CreateJobModal
           isOpen={isCreateOpen}
+          defaultMaxAttempts={defaultMaxAttempts}
           onClose={() => setIsCreateOpen(false)}
           onSubmit={async (job) => {
             await onCreateJob(job);
@@ -429,6 +453,7 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
       {isBatchOpen && (
         <BatchSubmitModal
           isOpen={isBatchOpen}
+          defaultMaxAttempts={defaultMaxAttempts}
           onClose={() => setIsBatchOpen(false)}
           onSubmit={async (batch) => {
             await onBatchSubmit(batch);

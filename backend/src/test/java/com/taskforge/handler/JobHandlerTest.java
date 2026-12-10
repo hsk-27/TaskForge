@@ -46,4 +46,26 @@ class JobHandlerTest {
 
         assertThrows(RuntimeException.class, () -> handler.execute(job, "worker-1"));
     }
+
+    @Test
+    void testHandlersHonorFailureRateAndDuration() throws Exception {
+        ComputeJobHandler compute = new ComputeJobHandler();
+        Job computeFail = new Job("Compute-Fail", JobType.COMPUTE, 0, "{\"limit\":1000,\"failureRate\":1.0,\"durationMs\":10}", 1);
+        assertFalse(compute.execute(computeFail, "w1").success());
+
+        DataProcessingJobHandler data = new DataProcessingJobHandler();
+        Job dataFail = new Job("Data-Fail", JobType.DATA_PROCESSING, 0, "{\"records\":100,\"failureRate\":1.0,\"durationMs\":10}", 1);
+        assertFalse(data.execute(dataFail, "w1").success());
+
+        ReportGenerationJobHandler report = new ReportGenerationJobHandler();
+        Job reportFail = new ReportGenerationJobHandler().execute(
+                new Job("Report-Fail", JobType.REPORT_GENERATION, 0, "{\"failureRate\":1.0,\"durationMs\":10}", 1), "w1")
+                .success() ? null : new Job("Report-Fail", JobType.REPORT_GENERATION, 0, "{}", 1);
+        assertNotNull(reportFail);
+        assertTrue(report.execute(new Job("Report-Ok", JobType.REPORT_GENERATION, 0, "{\"failureRate\":0.0,\"durationMs\":10}", 1), "w1").success());
+
+        SimulatedIoJobHandler io = new SimulatedIoJobHandler();
+        Job ioFail = new Job("Io-Fail", JobType.SIMULATED_IO, 0, "{\"durationMs\":10,\"failureRate\":1.0}", 1);
+        assertFalse(io.execute(ioFail, "w1").success());
+    }
 }

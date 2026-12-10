@@ -38,6 +38,8 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
 }) => {
   const [dispatching, setDispatching] = useState<string | null>(null);
 
+  const defaultMaxAttempts = status?.maxAttempts ?? 3;
+
   const handleQuickDispatch = async (scenario: 'SMOKE_10' | 'BURST_100' | 'FAULT_8' | 'PIPELINE_5') => {
     if (!onBatchSubmit) return;
     setDispatching(scenario);
@@ -49,7 +51,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           jobType: 'DATA_PROCESSING',
           simulatedDurationMs: 60,
           failureRate: 0.0,
-          maxAttempts: 3,
+          maxAttempts: defaultMaxAttempts,
         });
       } else if (scenario === 'BURST_100') {
         await onBatchSubmit({
@@ -58,7 +60,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           jobType: 'COMPUTE',
           simulatedDurationMs: 100,
           failureRate: 0.1,
-          maxAttempts: 3,
+          maxAttempts: defaultMaxAttempts,
         });
       } else if (scenario === 'PIPELINE_5') {
         await onBatchSubmit({
@@ -67,7 +69,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           jobType: undefined,
           simulatedDurationMs: 90,
           failureRate: 0.0,
-          maxAttempts: 3,
+          maxAttempts: defaultMaxAttempts,
           isSequential: true,
         });
       } else if (scenario === 'FAULT_8') {
@@ -77,7 +79,7 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
           jobType: 'FAILURE_DEMO',
           simulatedDurationMs: 80,
           failureRate: 0.0,
-          maxAttempts: 3,
+          maxAttempts: Math.max(3, defaultMaxAttempts),
           payload: '{"mode":"failUntilAttempt", "failUntilAttempt": 3}',
         });
       }

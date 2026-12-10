@@ -19,6 +19,7 @@ public record CreateJobRequest(
         @Max(value = 10, message = "Priority must be between -10 and 10")
         Integer priority,
 
+        @Size(max = 65535, message = "Payload cannot exceed 65535 characters")
         String payload,
 
         @Min(value = 1, message = "Max attempts must be at least 1")
@@ -45,7 +46,12 @@ public record CreateJobRequest(
     }
 
     public int resolvedMaxAttempts() {
-        return maxAttempts != null ? maxAttempts : 3;
+        return resolvedMaxAttempts(3);
+    }
+
+    public int resolvedMaxAttempts(int defaultMaxAttempts) {
+        int fallback = Math.max(1, Math.min(10, defaultMaxAttempts));
+        return maxAttempts != null ? maxAttempts : fallback;
     }
 
     public int resolvedDelaySeconds() {

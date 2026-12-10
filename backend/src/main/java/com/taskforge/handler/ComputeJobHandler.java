@@ -4,19 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taskforge.domain.Job;
 import com.taskforge.domain.JobType;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-/**
- * CPU-Bound Workload Handler & Cooperative Thread Interruption
- *
- * Simulates a CPU-heavy computation (prime number search).
- *
- * Cooperative Thread Interruption Specification:
- * Modern JVM execution engines rely on cooperative cancellation rather than forced termination.
- * When an operator cancels a running task or the SLA watchdog triggers timeout remediation,
- * the engine calls thread.interrupt(). The compute loop inspects Thread.currentThread().isInterrupted()
- * so the worker can terminate gracefully without corrupting state.
- */
 @Component
 public class ComputeJobHandler implements JobHandler {
 
@@ -26,6 +16,7 @@ public class ComputeJobHandler implements JobHandler {
         this(new ObjectMapper());
     }
 
+    @Autowired
     public ComputeJobHandler(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
@@ -43,17 +34,12 @@ public class ComputeJobHandler implements JobHandler {
     @Override
     public JobExecutionResult execute(Job job, String workerId, JobProgressListener progressListener) throws Exception {
         int limit = 15000;
-        String payload = job.getPayload();
-        if (payload != null && !payload.isBlank()) {
-            try {
-                if (payload.trim().startsWith("{")) {
-                    JsonNode node = objectMapper.readTree(payload);
-                    if (node.has("limit")) {
-                        limit = Math.min(50000, Math.max(1000, node.get("limit").asInt(15000)));
-                    }
-                }
-            } catch (Exception ignored) {}
+        JsonNode node = WorkloadPayloadHelper.parseJson(objectMapper, job.getPayload());
+        if (node != null && node.has("limit")) {
+            limit = Math.min(50000, Math.max(1000, node.get("limit").asInt(15000)));
         }
+        Integer targetDurationMs = WorkloadPayloadHelper.extractOptionalDurationMs(node);
+        long startTime = System.currentTimeMillis();
 
         if (progressListener != null) {
             progressListener.onProgress(5, "Initializing calculation range [2, " + limit + "]");
@@ -66,16 +52,28 @@ public class ComputeJobHandler implements JobHandler {
                 throw new InterruptedException("Worker thread interrupted during COMPUTE workload");
             }
             if (i % 400 == 0) {
-                // Cooperative micro-sleep to prevent 100% single-core saturation on local host
                 Thread.sleep(1);
             }
             if (isPrime(i)) {
                 primeCount++;
             }
             if (progressListener != null && (i % progressStep == 0 || i == limit)) {
-                int pct = Math.min(99, (int) (((long) i * 100) / limit));
+                int pct = Math.min(95, (int) (((long) i * 100) / limit));
                 progressListener.onProgress(pct, "Sieving primes (" + i + "/" + limit + ")");
             }
+        }
+
+        if (targetDurationMs != null) {
+            long elapsed = System.currentTimeMillis() - startTime;
+            long remaining = targetDurationMs - elapsed;
+            if (remaining > 0) {
+                WorkloadPayloadHelper.sleepInterruptibly(remaining);
+            }
+        }
+
+        String rateFailure = WorkloadPayloadHelper.checkFailureRate(job, node);
+        if (rateFailure != null) {
+            return JobExecutionResult.failure(rateFailure);
         }
 
         if (progressListener != null) {

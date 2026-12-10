@@ -85,6 +85,8 @@ export interface EngineStatus {
   jvmMaxMemoryMb: number;
   availableProcessors: number;
   workers: WorkerInfo[];
+  maxAttempts?: number;
+  baseBackoffMs?: number;
 }
 
 export interface TopFailureReason {

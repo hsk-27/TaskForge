@@ -1,16 +1,27 @@
 package com.taskforge.handler;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taskforge.domain.Job;
 import com.taskforge.domain.JobType;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import java.time.Instant;
 
-/**
- * Generates structured analytical summaries and reports from synthetic operational data.
- */
 @Component
 public class ReportGenerationJobHandler implements JobHandler {
+
+    private final ObjectMapper objectMapper;
+
+    public ReportGenerationJobHandler() {
+        this(new ObjectMapper());
+    }
+
+    @Autowired
+    public ReportGenerationJobHandler(ObjectMapper objectMapper) {
+        this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
+    }
 
     @Override
     public JobType supportsType() {
@@ -24,19 +35,24 @@ public class ReportGenerationJobHandler implements JobHandler {
 
     @Override
     public JobExecutionResult execute(Job job, String workerId, JobProgressListener progressListener) throws Exception {
+        JsonNode node = WorkloadPayloadHelper.parseJson(objectMapper, job.getPayload());
+        int durationMs = WorkloadPayloadHelper.extractDurationMs(node, 80);
+        int halfDuration = durationMs / 2;
+
         if (progressListener != null) {
             progressListener.onProgress(20, "Querying telemetry history & aggregates");
         }
-        Thread.sleep(40);
-
-        if (Thread.currentThread().isInterrupted()) {
-            throw new InterruptedException("Worker thread interrupted during REPORT_GENERATION");
-        }
+        WorkloadPayloadHelper.sleepInterruptibly(halfDuration);
 
         if (progressListener != null) {
             progressListener.onProgress(60, "Formatting markdown diagnostics tables");
         }
-        Thread.sleep(40);
+        WorkloadPayloadHelper.sleepInterruptibly(durationMs - halfDuration);
+
+        String rateFailure = WorkloadPayloadHelper.checkFailureRate(job, node);
+        if (rateFailure != null) {
+            return JobExecutionResult.failure(rateFailure);
+        }
 
         if (progressListener != null) {
             progressListener.onProgress(100, "Report synthesis finalized");

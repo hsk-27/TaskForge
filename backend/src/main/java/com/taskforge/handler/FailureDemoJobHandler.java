@@ -4,17 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taskforge.domain.Job;
 import com.taskforge.domain.JobType;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-/**
- * Chaos Engineering & Deterministic Fault Injection Handler
- *
- * Implements deterministic fault scenarios (network flaps, uncaught exceptions, rate limit rolls).
- * This enables the 'Failure Lab' where operators can test and validate resilience guarantees:
- * 1. Transient Flap: Job fails on attempts 1 and 2, but succeeds on attempt 3.
- * 2. Unrecoverable Crash: Job fails all attempts, moving permanently into the Dead Letter Queue (DLQ).
- * 3. Exponential Backoff Verification: Confirms retry delays double with each successive attempt.
- */
 @Component
 public class FailureDemoJobHandler implements JobHandler {
 
@@ -24,6 +16,7 @@ public class FailureDemoJobHandler implements JobHandler {
         this(new ObjectMapper());
     }
 
+    @Autowired
     public FailureDemoJobHandler(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
@@ -40,29 +33,19 @@ public class FailureDemoJobHandler implements JobHandler {
 
     @Override
     public JobExecutionResult execute(Job job, String workerId, JobProgressListener progressListener) throws Exception {
+        String payload = job.getPayload() != null ? job.getPayload() : "";
+        JsonNode jsonNode = WorkloadPayloadHelper.parseJson(objectMapper, payload);
+        int durationMs = WorkloadPayloadHelper.extractDurationMs(jsonNode, 60);
+
         if (progressListener != null) {
             progressListener.onProgress(25, "Evaluating failure injection rules");
         }
 
-        // Small execution delay
-        Thread.sleep(60);
-
-        if (Thread.currentThread().isInterrupted()) {
-            throw new InterruptedException("Worker thread interrupted during FAILURE_DEMO");
-        }
-
-        String payload = job.getPayload() != null ? job.getPayload() : "";
+        WorkloadPayloadHelper.sleepInterruptibly(durationMs);
 
         // Scenario 1: Throw uncaught runtime exception
         if (payload.contains("THROW_UNCAUGHT")) {
             throw new RuntimeException("Simulated catastrophic uncaught exception in worker: " + workerId);
-        }
-
-        JsonNode jsonNode = null;
-        if (payload.trim().startsWith("{")) {
-            try {
-                jsonNode = objectMapper.readTree(payload);
-            } catch (Exception ignored) {}
         }
 
         if (progressListener != null) {
@@ -91,9 +74,8 @@ public class FailureDemoJobHandler implements JobHandler {
 
         // Scenario 3: Deterministic pseudo-random failure based on job ID hash and failure rate
         if (jsonNode != null && jsonNode.has("failureRate")) {
-            double rate = jsonNode.get("failureRate").asDouble(0.5);
-            int hash = Math.abs((job.getId() + "-" + job.getAttemptCount()).hashCode());
-            double roll = (hash % 1000) / 1000.0;
+            double rate = WorkloadPayloadHelper.extractFailureRate(jsonNode);
+            double roll = WorkloadPayloadHelper.computeDeterministicRoll(job);
             if (roll < rate) {
                 return JobExecutionResult.failure(
                         String.format("Simulated rate failure (roll=%.2f < rate=%.2f): External API timeout", roll, rate));

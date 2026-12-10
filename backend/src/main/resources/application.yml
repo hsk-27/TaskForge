@@ -45,10 +45,7 @@ taskforge:
     stale-job-timeout-minutes: 5
     poll-interval-ms: 200
   cors:
-    allowed-origins:
-      - "http://localhost:5173"
-      - "http://localhost:3000"
-      - "http://127.0.0.1:5173"
+    allowed-origins: ${TASKFORGE_CORS_ALLOWED_ORIGINS:http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173}
 
 springdoc:
   api-docs:

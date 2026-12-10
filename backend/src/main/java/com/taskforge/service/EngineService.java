@@ -36,7 +36,9 @@ public class EngineService {
                 usedMb,
                 maxMb,
                 cpus,
-                engine.getWorkerSnapshots()
+                engine.getWorkerSnapshots(),
+                properties.getMaxAttempts(),
+                properties.getBaseBackoffMs()
         );
     }
 

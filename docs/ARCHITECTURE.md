@@ -10,19 +10,19 @@ The platform is designed to make distributed systems and concurrency patterns (w
 flowchart TD
     subgraph Client ["Client Layer"]
         UI["React 18 Dashboard (TypeScript / Vite / Tailwind)"]
-        SSE_CLIENT["SSE Event Listener (/api/events/stream)"]
+        SSE_CLIENT["SSE Event Listener (/api/v1/events/stream)"]
     end
 
     subgraph API ["REST API Layer"]
-        JC["JobController (/api/jobs)"]
-        EC["EngineController (/api/engine)"]
-        MC["MetricsController (/api/metrics)"]
-        ESC["EventStreamController (/api/events)"]
-        GEH["GlobalExceptionHandler (400, 404, 409, 429)"]
+        JC["JobController (/api/v1/jobs)"]
+        EC["EngineController (/api/v1/engine)"]
+        MC["MetricsController (/api/v1/metrics)"]
+        ESC["EventStreamController (/api/v1/events)"]
+        GEH["GlobalExceptionHandler (400, 404, 405, 409, 429, 503)"]
     end
 
     subgraph Engine ["Execution Engine Subsystem"]
-        JQ["JobQueue (Bounded BlockingQueue)"]
+        JQ["JobQueue (ReentrantLock + PriorityQueue)"]
         WP["Worker Pool (taskforge-worker-0..N)"]
         WC["WorkerContext (Real-time thread state)"]
         RP["RetryPolicy (Exponential Backoff + Jitter)"]
@@ -41,7 +41,7 @@ flowchart TD
     end
 
     subgraph Messaging ["Event Subsystem"]
-        PUB["JobEventPublisher (Spring Events)"]
+        PUB["JobEventPublisher (Post-Commit SSE Dispatch)"]
         SSE["SseEventBroadcaster (CopyOnWriteArrayList SseEmitter)"]
     end
 
@@ -79,8 +79,8 @@ TaskForge strictly adheres to clean architectural layering:
 | **Controllers** | HTTP request parsing, DTO validation, HTTP response status codes. No business logic. | `JobController`, `EngineController`, `MetricsController`, `EventStreamController` |
 | **Services / Engine** | State machine validation, concurrency coordination, worker thread lifecycle, retry math. | `ExecutionEngine`, `JobService`, `RetryPolicy`, `WorkerContext` |
 | **Domain** | Entities, value objects, lifecycle state machine, optimistic locking versioning. | `Job`, `JobAttempt`, `JobEvent`, `JobStatus`, `JobType` |
-| **Repository** | Data access abstraction, custom queries (`findReadyToRetry`, status counts, metrics). | `JobRepository`, `JobAttemptRepository`, `JobEventRepository` |
-| **Event Subsystem** | Asynchronous decoupled notifications via Spring `ApplicationEventPublisher`. | `JobEventPublisher`, `SseEventBroadcaster` |
+| **Repository** | Data access abstraction, custom queries (`findReadyRetries`, status counts, metrics). | `JobRepository`, `JobAttemptRepository`, `JobEventRepository` |
+| **Event Subsystem** | Transactional event persistence with post-commit SSE notifications. | `JobEventPublisher`, `SseEventBroadcaster` |
 | **Handlers** | Deterministic business workloads (CPU compute, matrix math, data transforms, simulated I/O). | `JobHandlerRegistry`, `JobHandler` implementations |
 
 ---
@@ -140,29 +140,28 @@ sequenceDiagram
 TaskForge does not use indiscriminate `new Thread()` instantiation or raw unbounded cached thread pools. Instead, it manages dedicated worker threads with predictable resource utilization.
 
 ### Worker Threads
-- Named deterministically: `taskforge-worker-0`, `taskforge-worker-1`, ..., `taskforge-worker-(N-1)`.
+- Named monotonically: `taskforge-worker-0`, `taskforge-worker-1`, ... (`workerSeq`), retiring idle workers first on scale-down and draining busy threads cleanly via `drainingWorkers`.
 - Each worker executes a continuous polling loop:
   ```java
-  while (running) {
-      if (myWorkerIndex >= activeWorkerCount) {
-          // Dynamic scale-down: excess workers sleep until re-enabled
-          Thread.sleep(500);
+  while (isRunning.get() && active.get()) {
+      if (isPaused.get()) {
+          Thread.sleep(properties.getPollIntervalMs());
           continue;
       }
-      UUID jobId = jobQueue.poll(500, TimeUnit.MILLISECONDS);
-      if (jobId != null) {
-          processJob(jobId, myWorkerIndex);
+      QueuedJobItem item = queue.pollItem(Duration.ofMillis(properties.getPollIntervalMs()));
+      if (item != null) {
+          processJob(item.getJobId());
       }
   }
   ```
 - Uncaught exceptions inside handlers are trapped and recorded as job failures; **they never crash the worker thread itself**.
 
 ### Bounded In-Memory Queue & Backpressure
-- Backed by `LinkedBlockingQueue<UUID>` with a configurable default capacity (e.g., 200).
-- When a client attempts to submit jobs beyond capacity:
-  - `JobQueue.offer(jobId)` returns `false`.
-  - The service throws `EngineBackpressureException`.
-  - The controller returns HTTP 429 (Too Many Requests) with `Retry-After: 5` and a descriptive payload.
+- Backed by a lock-guarded `PriorityQueue<QueuedJobItem>` with O(1) deduplication and configurable bounded capacity (default: `100`).
+- When a single-job submission attempts to enqueue beyond capacity:
+  - `JobQueue.offer(jobId, priority)` returns `false`.
+  - The service throws `QueueFullException`.
+  - The controller returns HTTP 429 (Too Many Requests) with a descriptive JSON error body and queue capacity.
 
 ---
 
@@ -170,10 +169,10 @@ TaskForge does not use indiscriminate `new Thread()` instantiation or raw unboun
 
 Real-time UI telemetry must be non-blocking and low-latency without constant frontend polling.
 
-1. **Spring ApplicationEventPublisher:** When any job transition occurs, the engine emits an internal `JobTransitionEvent`.
-2. **SseEventBroadcaster:** Listens to `JobTransitionEvent`, serializes the payload to JSON, and distributes it to all active `SseEmitter` connections.
+1. **Transactional Persistence + Post-Commit SSE:** `JobEventPublisher` persists `JobEvent` inside the active transaction (`Propagation.REQUIRED`) and schedules `SseEventBroadcaster.broadcast(JobLifecycleEvent)` via `TransactionSynchronization.afterCommit()` so uncommitted/rolled-back transactions never leak phantom events or hold HikariCP connections open across network I/O.
+2. **SseEventBroadcaster:** Distributes serialized `JOB_EVENT`, `JOB_PROGRESS`, `CONNECTED`, and `HEARTBEAT` events across active `SseEmitter` connections.
 3. **Dead Connection Cleanup:** Emitted events handle `IOException` or client disconnect by gracefully removing dead emitters from a `CopyOnWriteArrayList`.
-4. **Keepalive Heartbeat:** Every 15 seconds, a heartbeat comment (`: ping`) is sent to prevent intermediate HTTP proxies or browser timeouts from closing idle connections.
+4. **Keepalive Heartbeat:** Every 15 seconds, a `HEARTBEAT` SSE event with the server epoch timestamp is sent to prevent intermediate HTTP proxies or browser timeouts from closing idle connections.
 
 ---
 
@@ -182,11 +181,9 @@ Real-time UI telemetry must be non-blocking and low-latency without constant fro
 In high-concurrency distributed systems, network retries from upstream clients often resubmit the same task. Without deduplication, this leads to double-execution bugs (e.g. charging a payment twice).
 
 TaskForge implements a database-enforced deduplication engine:
-1. **Flyway Migration `V2__add_idempotency_key.sql`:**
-   ```sql
-   ALTER TABLE jobs ADD COLUMN idempotency_key VARCHAR(128);
-   CREATE UNIQUE INDEX idx_jobs_idempotency_key ON jobs(idempotency_key);
-   ```
+1. **Flyway Migrations:**
+   - `V2__add_idempotency_key.sql` enforces unique index `idx_jobs_idempotency_key` on `jobs(idempotency_key)`.
+   - `V3__add_queued_at.sql` tracks active queue entry time separately from creation time for delayed tasks.
 2. **Atomic Verification in `JobService.createJob()`:**
    - Checks if `request.idempotencyKey()` is non-null.
    - Queries `jobRepository.findByIdempotencyKey(key)`.
@@ -198,7 +195,7 @@ TaskForge implements a database-enforced deduplication engine:
 
 Workflows composed of multiple sequential stages declare dependencies via `dependsOnJobId`:
 1. **Post-Commit Queueing:** A dependent child task is only submitted to the in-memory queue after its parent task completes with status `SUCCEEDED` and commits to disk.
-2. **Cascading Abort:** If an upstream step fails permanently (exhausting retries) or is cancelled by an operator, `ExecutionEngine.cascadeAbortDependents()` immediately traverses downstream descendants and transitions them to `FAILED` (on upstream failure) or `CANCELLED` (on upstream cancellation) with a `CASCADE_ABORT` audit event.
+2. **Cascading Abort:** If an upstream step fails permanently (exhausting retries) or is cancelled by an operator, `ExecutionEngine.cascadeAbortDependents()` immediately traverses downstream descendants and transitions them to `FAILED` (on upstream failure) or `CANCELLED` (on upstream cancellation), emitting `JOB_FAILED` / `JOB_CANCELLED` audit events.
 3. **DAG Resolution Endpoint (`GET /api/v1/jobs/{id}/dag`):** Dynamically reconstructs the pipeline graph by finding the upstream parent and all downstream dependents.
 
 ---
@@ -229,7 +226,7 @@ taskforge/
 │       │   │   ├── engine/      # Worker pool, JobQueue, RetryPolicy, Context
 │       │   │   ├── event/       # Application events and SSE Broadcaster
 │       │   │   ├── handler/     # Deterministic job handlers (Compute, I/O, etc.)
-│       │   │   ├── model/       # JPA entities (Job, JobAttempt, JobEvent, Enums)
+│       │   │   ├── domain/      # JPA entities (Job, JobAttempt, JobEvent, Enums)
 │       │   │   ├── repository/  # Spring Data JPA repositories
 │       │   │   └── service/     # Business logic & transaction boundaries
 │       │   └── resources/

@@ -202,20 +202,29 @@ export const api = {
     onHeartbeat?: () => void
   ): () => void {
     const eventSource = new EventSource(`${API_BASE}/events/stream`);
+    let isConnected = false;
+
+    const notifyConnectedOnce = () => {
+      if (!isConnected) {
+        isConnected = true;
+        if (onConnect) onConnect();
+      }
+    };
 
     eventSource.onopen = () => {
-      if (onConnect) onConnect();
+      notifyConnectedOnce();
     };
 
     eventSource.addEventListener('CONNECTED', () => {
-      if (onConnect) onConnect();
+      notifyConnectedOnce();
     });
 
     eventSource.addEventListener('HEARTBEAT', () => {
       if (onHeartbeat) {
+        isConnected = true;
         onHeartbeat();
-      } else if (onConnect) {
-        onConnect();
+      } else {
+        notifyConnectedOnce();
       }
     });
 
@@ -238,10 +247,12 @@ export const api = {
     });
 
     eventSource.onerror = (err) => {
+      isConnected = false;
       if (onError) onError(err);
     };
 
     return () => {
+      isConnected = false;
       eventSource.close();
     };
   },

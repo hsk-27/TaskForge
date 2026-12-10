@@ -8,6 +8,8 @@ import com.taskforge.security.SecretRedactor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 
@@ -22,26 +24,52 @@ public class JobEventPublisher {
         this.sseBroadcaster = sseBroadcaster;
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
+    @Transactional(propagation = Propagation.REQUIRED)
     public void publishEvent(String jobId, String jobName, String eventType, JobStatus status, String message, String workerId) {
+        persistAndBroadcastAfterCommit(jobId, jobName, eventType, status, message, workerId);
+    }
+
+    @Transactional(propagation = Propagation.REQUIRED)
+    public void publishEvent(Job job, String eventType, String message) {
+        persistAndBroadcastAfterCommit(job.getId(), job.getName(), eventType, job.getStatus(), message, job.getWorkerId());
+    }
+
+    private void persistAndBroadcastAfterCommit(
+            String jobId,
+            String jobName,
+            String eventType,
+            JobStatus status,
+            String message,
+            String workerId
+    ) {
         String sanitizedMessage = SecretRedactor.redactText(message);
         JobEvent event = new JobEvent(jobId, eventType, sanitizedMessage, workerId);
-        eventRepository.save(event);
+        JobEvent saved = eventRepository.save(event);
+        JobEvent effective = saved != null ? saved : event;
+        Instant createdAt = effective.getCreatedAt() != null ? effective.getCreatedAt() : Instant.now();
 
         JobLifecycleEvent lifecycleEvent = new JobLifecycleEvent(
+                effective.getId(),
                 jobId,
                 jobName,
                 eventType,
                 status,
                 sanitizedMessage,
                 workerId,
-                Instant.now()
+                createdAt
         );
-        sseBroadcaster.broadcast(lifecycleEvent);
-    }
 
-    public void publishEvent(Job job, String eventType, String message) {
-        publishEvent(job.getId(), job.getName(), eventType, job.getStatus(), message, job.getWorkerId());
+        if (TransactionSynchronizationManager.isSynchronizationActive()
+                && TransactionSynchronizationManager.isActualTransactionActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    sseBroadcaster.broadcast(lifecycleEvent);
+                }
+            });
+        } else {
+            sseBroadcaster.broadcast(lifecycleEvent);
+        }
     }
 
     public void publishProgress(String jobId, String workerId, int percent, String stage) {

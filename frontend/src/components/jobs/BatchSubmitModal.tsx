@@ -3,6 +3,7 @@ import { GitCommit, X } from 'lucide-react';
 
 interface BatchSubmitModalProps {
   isOpen: boolean;
+  defaultMaxAttempts?: number;
   onClose: () => void;
   onSubmit: (batch: {
     count: number;
@@ -17,6 +18,7 @@ interface BatchSubmitModalProps {
 
 export const BatchSubmitModal: React.FC<BatchSubmitModalProps> = ({
   isOpen,
+  defaultMaxAttempts = 3,
   onClose,
   onSubmit,
 }) => {
@@ -25,7 +27,7 @@ export const BatchSubmitModal: React.FC<BatchSubmitModalProps> = ({
   const [jobType, setJobType] = useState<string>('MIXED');
   const [simulatedDurationMs, setSimulatedDurationMs] = useState(100);
   const [failureRate, setFailureRate] = useState(0.05);
-  const [maxAttempts, setMaxAttempts] = useState(3);
+  const [maxAttempts, setMaxAttempts] = useState(defaultMaxAttempts);
   const [isSequential, setIsSequential] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -36,12 +38,12 @@ export const BatchSubmitModal: React.FC<BatchSubmitModalProps> = ({
       setJobType('MIXED');
       setSimulatedDurationMs(100);
       setFailureRate(0.05);
-      setMaxAttempts(3);
+      setMaxAttempts(defaultMaxAttempts);
       setIsSequential(false);
       setError(null);
       setSubmitting(false);
     }
-  }, [isOpen]);
+  }, [isOpen, defaultMaxAttempts]);
 
   if (!isOpen) return null;
 
@@ -98,9 +100,9 @@ export const BatchSubmitModal: React.FC<BatchSubmitModalProps> = ({
             </div>
             <input
               type="range"
-              min="2"
-              max="200"
-              step={isSequential ? '1' : '10'}
+              min={isSequential ? 2 : 10}
+              max={isSequential ? 20 : 200}
+              step={isSequential ? 1 : 10}
               value={count}
               onChange={(e) => setCount(Number(e.target.value))}
               className="w-full h-2 bg-zinc-800 rounded-lg accent-indigo-500 cursor-pointer"
@@ -116,7 +118,13 @@ export const BatchSubmitModal: React.FC<BatchSubmitModalProps> = ({
               onChange={(e) => {
                 const checked = e.target.checked;
                 setIsSequential(checked);
-                if (checked && count > 20) setCount(5);
+                if (checked && count > 20) {
+                  setCount(5);
+                } else if (!checked && count < 10) {
+                  setCount(20);
+                } else if (!checked) {
+                  setCount(Math.max(10, Math.round(count / 10) * 10));
+                }
               }}
               className="mt-1 accent-indigo-600 w-4 h-4 rounded cursor-pointer"
             />

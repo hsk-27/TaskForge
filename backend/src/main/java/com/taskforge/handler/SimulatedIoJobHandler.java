@@ -4,11 +4,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.taskforge.domain.Job;
 import com.taskforge.domain.JobType;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
-/**
- * Simulates external I/O latency (HTTP service, S3 blob download, database query).
- */
 @Component
 public class SimulatedIoJobHandler implements JobHandler {
 
@@ -18,6 +16,7 @@ public class SimulatedIoJobHandler implements JobHandler {
         this(new ObjectMapper());
     }
 
+    @Autowired
     public SimulatedIoJobHandler(ObjectMapper objectMapper) {
         this.objectMapper = objectMapper != null ? objectMapper : new ObjectMapper();
     }
@@ -34,20 +33,8 @@ public class SimulatedIoJobHandler implements JobHandler {
 
     @Override
     public JobExecutionResult execute(Job job, String workerId, JobProgressListener progressListener) throws Exception {
-        int durationMs = 120;
-        String payload = job.getPayload();
-        if (payload != null && !payload.isBlank()) {
-            try {
-                if (payload.trim().startsWith("{")) {
-                    JsonNode node = objectMapper.readTree(payload);
-                    if (node.has("durationMs")) {
-                        durationMs = Math.min(10000, Math.max(10, node.get("durationMs").asInt(120)));
-                    } else if (node.has("simulatedDurationMs")) {
-                        durationMs = Math.min(10000, Math.max(10, node.get("simulatedDurationMs").asInt(120)));
-                    }
-                }
-            } catch (Exception ignored) {}
-        }
+        JsonNode node = WorkloadPayloadHelper.parseJson(objectMapper, job.getPayload());
+        int durationMs = WorkloadPayloadHelper.extractDurationMs(node, 120);
 
         if (progressListener != null) {
             progressListener.onProgress(10, "Establishing socket / HTTP channel");
@@ -60,13 +47,20 @@ public class SimulatedIoJobHandler implements JobHandler {
                 throw new InterruptedException("Worker thread interrupted during SIMULATED_IO");
             }
             long remaining = deadline - System.currentTimeMillis();
-            Thread.sleep(Math.min(50, Math.max(1, remaining)));
+            if (remaining > 0) {
+                Thread.sleep(Math.min(50L, remaining));
+            }
 
             if (progressListener != null) {
                 long elapsed = System.currentTimeMillis() - startTime;
                 int pct = Math.min(95, (int) ((elapsed * 100) / Math.max(1, durationMs)));
                 progressListener.onProgress(pct, "Transferring payloads (" + elapsed + "ms / " + durationMs + "ms)");
             }
+        }
+
+        String rateFailure = WorkloadPayloadHelper.checkFailureRate(job, node);
+        if (rateFailure != null) {
+            return JobExecutionResult.failure(rateFailure);
         }
 
         if (progressListener != null) {

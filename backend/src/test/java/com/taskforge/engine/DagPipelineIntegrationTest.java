@@ -9,10 +9,12 @@ import com.taskforge.repository.JobAttemptRepository;
 import com.taskforge.repository.JobEventRepository;
 import com.taskforge.repository.JobRepository;
 import com.taskforge.service.JobService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 
 import java.time.Duration;
@@ -25,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * Cascading Aborts, Transitive Dependency Healing, and Worker Synchronization.
  */
 @SpringBootTest
+@AutoConfigureMockMvc
 class DagPipelineIntegrationTest {
 
     @Autowired
@@ -45,7 +48,15 @@ class DagPipelineIntegrationTest {
     @BeforeEach
     void setUp() {
         executionEngine.setPaused(true);
-        executionEngine.getQueue().clear();
+        executionEngine.clearQueue();
+        jobService.clearAllData();
+        executionEngine.setPaused(false);
+    }
+
+    @AfterEach
+    void tearDown() {
+        executionEngine.setPaused(true);
+        executionEngine.clearQueue();
         jobService.clearAllData();
         executionEngine.setPaused(false);
     }
@@ -194,5 +205,29 @@ class DagPipelineIntegrationTest {
         Job finished = jobRepository.findById(delayed.getId()).orElseThrow();
         assertEquals(JobStatus.SUCCEEDED, finished.getStatus());
         assertEquals(1, finished.getAttemptCount());
+    }
+
+    @Test
+    @DisplayName("Retrying a cancelled parent heals cascade-cancelled downstream DAG steps")
+    void testRetryParentHealsCascadeCancelledDependents() throws Exception {
+        executionEngine.setPaused(true);
+        BatchJobRequest request = new BatchJobRequest(3, "heal-cancel", JobType.COMPUTE, 0, 0.0, 20, 3, null, true);
+        BatchJobResponse response = jobService.createBatch(request);
+        List<String> ids = response.jobIds();
+
+        // Cancel step 1 -> cascades CANCELLED to steps 2 and 3
+        jobService.cancelJob(ids.get(0));
+        assertEquals(JobStatus.CANCELLED, jobRepository.findById(ids.get(0)).orElseThrow().getStatus());
+        assertEquals(JobStatus.CANCELLED, jobRepository.findById(ids.get(1)).orElseThrow().getStatus());
+        assertEquals(JobStatus.CANCELLED, jobRepository.findById(ids.get(2)).orElseThrow().getStatus());
+
+        // Retry step 1 -> once it succeeds, steps 2 and 3 heal automatically and run to SUCCEEDED
+        jobService.retryJob(ids.get(0));
+        executionEngine.setPaused(false);
+
+        awaitCondition(15000, () -> jobRepository.countByStatus(JobStatus.SUCCEEDED) == 3);
+        for (String id : ids) {
+            assertEquals(JobStatus.SUCCEEDED, jobRepository.findById(id).orElseThrow().getStatus());
+        }
     }
 }

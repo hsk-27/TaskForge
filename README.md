@@ -8,7 +8,7 @@
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind%20CSS-3.4-38bdf8.svg)](https://tailwindcss.com/)
 [![Flyway](https://img.shields.io/badge/Flyway-10-red.svg)](https://flywaydb.org/)
 [![PostgreSQL](https://img.shields.io/badge/PostgreSQL-16-blue.svg)](https://www.postgresql.org/)
-[![Tests](https://img.shields.io/badge/Automated%20Tests-82%2F82%20Passed-success.svg)](backend/src/test/)
+[![Tests](https://img.shields.io/badge/Automated%20Tests-107%2F107%20Passed-success.svg)](backend/src/test/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
 **TaskForge Enterprise** is an observable, resilient, distributed workflow orchestration platform built for high-throughput asynchronous execution, fault tolerance, and mission-critical task pipelines. Designed with the architecture and aesthetic standards of **Temporal Cloud, Datadog Workflow Automation, and Linear**, it demonstrates first-principles distributed systems engineering: custom worker fleets, bounded queue backpressure, strict two-phase database transaction decoupling, distributed idempotency deduplication, sequential DAG workflow hierarchies, SLA watchdog recovery, and real-time SSE telemetry.
@@ -47,13 +47,13 @@ flowchart TD
     end
 
     subgraph Persistence ["Persistence Layer (Flyway Migrations / PostgreSQL 16 / H2)"]
-        FLYWAY["Flyway Migrations (V1 Schema, V2 Idempotency Key)"]
+        FLYWAY["Flyway Migrations (V1 Schema, V2 Idempotency Key, V3 Queued At)"]
         REPO["JobRepository, AttemptRepository, EventRepository"]
         DB[("PostgreSQL 16 / Embedded H2 Postgres Mode")]
     end
 
     subgraph Telemetry ["Observability & Event Bus"]
-        PUB["JobEventPublisher (ApplicationEventPublisher)"]
+        PUB["JobEventPublisher (Post-Commit SSE Dispatch)"]
         SSE_BUS["SseEventBroadcaster (Concurrent SseEmitter Fleet)"]
     end
 
@@ -91,7 +91,7 @@ flowchart TD
 - Live pool auto-scaling (1 to 32 threads) and Eco-Mode tuning at runtime without losing active workloads.
 
 ### 2. Bounded Ingress Queue & Explicit HTTP 429 Backpressure
-- In-memory thread-safe `PriorityBlockingQueue` with configurable bounded capacity (default: 100).
+- In-memory lock-guarded `PriorityQueue<QueuedJobItem>` + `HashSet<String>` deduplication index with configurable bounded capacity (default: 100).
 - Safeguards downstream infrastructure against traffic surges: when the bounded queue is saturated, incoming tasks are immediately rejected with **HTTP 429 Too Many Requests**, preventing Out-Of-Memory (OOM) crashes.
 
 ### 3. Strict Two-Phase Transaction Decoupling (ACID-Compliant)
@@ -121,8 +121,8 @@ flowchart TD
 - **One-Click Diagnostic Trace:** Downloads a complete postmortem JSON bundle (`trace-{name}-{id}.json`) containing job metadata, DAG dependencies, execution attempts, and the lifecycle audit trail.
 
 ### 8. Exponential Backoff with Randomized Jitter
-- Retries calculate delays using full randomized jitter:
-  $$\text{Delay} = \operatorname{random}(0, \, \text{baseBackoff} \times 2^{\text{attempt} - 1})$$
+- Retries calculate delays using bounded exponential backoff with randomized jitter:
+  $$\text{Delay} = \min(\text{MaxBackoff}, \, \text{BaseBackoff} \times 2^{\text{attempt} - 1}) \pm (\text{Delay} \times \text{JitterFactor} \times \text{random}())$$
 - Breaks synchronization across failing tasks to avoid the "thundering herd" problem on downstream services.
 
 ### 9. Startup Crash Reconciliation & SLA Watchdog
@@ -162,7 +162,7 @@ TaskForge/
 │   │   ├── security/                    # SecretRedactor (Log, Error, Payload & Export Masking)
 │   │   └── service/                     # JobService, AssistantService, MetricsService, EngineService
 │   ├── src/main/resources/
-│   │   ├── db/migration/                # Flyway Migrations (V1__init_schema.sql, V2__add_idempotency_key.sql)
+│   │   ├── db/migration/                # Flyway Migrations (V1__init_schema.sql, V2__add_idempotency_key.sql, V3__add_queued_at.sql)
 │   │   └── application.yml              # Profiles (local H2 Postgres mode, prod PostgreSQL 16)
 │   ├── Dockerfile                       # Backend Multi-Stage Container Build
 │   └── pom.xml                          # Maven build specification
@@ -242,29 +242,29 @@ docker compose up --build
 - **Frontend Console:** [http://localhost:3000](http://localhost:3000)
 - **Backend REST API:** [http://localhost:8080](http://localhost:8080)
 - **PostgreSQL Database:** `127.0.0.1:5432` (default DB `taskforge`, user `${DB_USER:-taskforge_app}`, password required via `.env`)
-- **Production Security Defaults:** Under the `postgres` profile, `ProductionConfigValidator` fails fast if credentials are unset or weak, Actuator exposes `/actuator/health` without details (`show-details: never`), and Swagger UI/api-docs default to disabled (`SPRINGDOC_ENABLED=false`).
+- **Production Security Defaults:** Under the `postgres` profile, `ProductionConfigValidator` fails fast if credentials are unset or weak or if `TASKFORGE_CORS_ALLOWED_ORIGINS` contains unrestricted wildcards (`*`, `https://*`, etc.), Actuator exposes `/actuator/health` without details (`show-details: never`), and Swagger UI/api-docs default to disabled (`SPRINGDOC_ENABLED=false`).
 
 ---
 
 ## Automated Verification & Test Suite
 
-The system has **82 automated tests (63 backend + 19 frontend)** verifying security configuration, secret redaction, concurrency, state transitions, fault injection, and frontend UI behavior.
+The system has **107 automated tests (78 backend + 29 frontend)** verifying security configuration, secret redaction, concurrency, state transitions, fault injection, and frontend UI behavior.
 
 ### Backend Test Suite (JUnit 5, Mockito, AssertJ, Spring Boot Test)
 ```powershell
 cd backend
 mvn clean test
 ```
-*Executes **63 unit and integration tests** across 10 test suites:*
-- `JobControllerIntegrationTest`: 20/20 passed (CRUD, batching, idempotency race deduplication, HTTP 429 backpressure, DAG hierarchy, filtering, DLQ replay, payload/export secret redaction, 405 & sanitized 400 handling)
-- `WorkflowAndWatchdogTest`: 11/11 passed (DAG readiness checks, cascade aborts, watchdog null-attempt & duplicate guards, paged DB drain, crash recovery)
-- `AssistantControllerIntegrationTest`: 7/7 passed (Enterprise personas, suggested prompts, Q&A intent guard, action pills)
-- `JobQueueTest`: 6/6 passed (Bounded queue capacity, priority ordering, backpressure guards)
-- `DagPipelineIntegrationTest`: 4/4 passed (Multi-step DAG pipelines, cascading aborts, cooperative cancellation)
-- `JobHandlerTest`: 4/4 passed (Compute, I/O latency, report generation, deterministic failure lab)
+*Executes **78 unit and integration tests** across 10 test suites:*
+- `JobControllerIntegrationTest`: 23/23 passed (CRUD, batching, idempotency race deduplication, HTTP 429 backpressure, DAG hierarchy & cycle rejection, `EngineProperties.getMaxAttempts()` wiring, DLQ replay ordering, terminal purge DAG protection, payload/export secret redaction, 405 & sanitized 400 handling)
+- `WorkflowAndWatchdogTest`: 17/17 passed (DAG readiness checks, cascade aborts & healing, delayed `queueWaitDurationMs` tracking, watchdog paused-mode & duplicate guards, post-commit SSE `JobEventPublisher`, `updateQueueCapacity` shrink safety, draining worker interruption, paged DB drain, crash recovery)
+- `AssistantControllerIntegrationTest`: 8/8 passed (Enterprise personas, suggested prompts, SRE DLQ routing, Q&A intent guard, action pills)
+- `JobQueueTest`: 7/7 passed (Bounded queue capacity, priority ordering, backpressure guards, multithreaded atomicity)
+- `DagPipelineIntegrationTest`: 5/5 passed (Multi-step DAG pipelines, cascading aborts, cooperative cancellation, cascade-cancelled healing on parent retry)
+- `JobHandlerTest`: 5/5 passed (Compute, data processing, report generation, I/O latency, deterministic failure lab, `failureRate`/`durationMs` payload support)
+- `SecurityHardeningTest`: 6/6 passed (Production startup credential, YAML list CORS & wildcard CORS validation, credential redaction across URIs, quoted/unquoted/JSON-escaped KV, nested JSON-escaped & numeric/string payloads, bearer/auth tokens & key prefixes)
 - `JobStatusTest`: 4/4 passed (Lifecycle transition matrix, terminal state immutability)
-- `SecurityHardeningTest`: 4/4 passed (Production startup credential & CORS validation, credential redaction across URIs, JSON payloads, bearer tokens & key prefixes)
-- `RetryPolicyTest`: 2/2 passed (Exponential backoff formula, full jitter distribution)
+- `RetryPolicyTest`: 2/2 passed (Exponential backoff formula, jitter bounds)
 - `ExecutionEngineConcurrencyTest`: 1/1 passed (Multi-worker thread pool concurrency stress testing)
 
 ### Frontend Test Suite (Vitest + React Testing Library)
@@ -272,10 +272,10 @@ mvn clean test
 cd frontend
 npm test -- --run
 ```
-*Executes **19 component and integration tests** across 5 test suites:*
+*Executes **29 component and integration tests** across 5 test suites:*
+- `FrontendStabilisation.test.tsx`: 14/14 passed
 - `JobStatusBadge.test.tsx`: 6/6 passed
-- `FrontendStabilisation.test.tsx`: 5/5 passed
-- `ChatbotDrawer.test.tsx`: 4/4 passed
+- `ChatbotDrawer.test.tsx`: 5/5 passed
 - `CommandPaletteModal.test.tsx`: 2/2 passed
 - `MetricsCards.test.tsx`: 2/2 passed
 
@@ -326,7 +326,7 @@ Comprehensive architectural and engineering runbooks are maintained in the [`doc
 | :--- | :--- |
 | [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) | Component architecture, decoupled two-phase transactions, and SSE pipeline |
 | [`docs/API.md`](docs/API.md) | Complete OpenAPI / REST specification, request/response schemas, and SSE contracts |
-| [`docs/CONCURRENCY.md`](docs/CONCURRENCY.md) | Thread safety guarantees, worker loops, lock-free queues, and CAS semantics |
+| [`docs/CONCURRENCY.md`](docs/CONCURRENCY.md) | Thread safety guarantees, worker loops, ReentrantLock-guarded priority queue, and @Version optimistic locking |
 | [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md) | Task lifecycle states, transition matrices, and terminal state invariants |
 | [`docs/RECOVERY.md`](docs/RECOVERY.md) | Startup crash reconciliation, exponential backoff retries, and watchdog recovery |
 | [`docs/TESTING.md`](docs/TESTING.md) | Automated JUnit/Vitest suite details and expected output |

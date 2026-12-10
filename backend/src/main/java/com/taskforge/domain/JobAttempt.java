@@ -66,6 +66,13 @@ public class JobAttempt {
                 : null;
     }
 
+    public void completeInterrupted(String errorMessage, Instant completedAt) {
+        this.outcome = "INTERRUPTED";
+        this.errorMessage = errorMessage;
+        this.completedAt = completedAt != null ? completedAt : Instant.now();
+        this.durationMs = null;
+    }
+
     public String getId() {
         return id;
     }

@@ -15,7 +15,7 @@ flowchart TD
     end
 
     subgraph FrontendTests ["Frontend Automated Tests (Vitest + React Testing Library)"]
-        FT["Component Tests<br/>(StatusBadge, Rendering, Accessibility)"]
+        FT["Component Tests<br/>(StatusBadge, Rendering, Test IDs)"]
         BT["Production Build Verification<br/>(Vite TypeScript compilation & bundling)"]
     end
 
@@ -32,19 +32,19 @@ All backend tests are located under `backend/src/test/java/com/taskforge/`:
 ### 1. `JobStatusTest.java` (Domain & State Machine Invariants)
 - **Purpose:** Verifies that the `JobStatus` state machine enforces allowed and forbidden transitions.
 - **Key Assertions:**
-  - `QUEUED` can transition to `RUNNING` or `CANCELLED`.
+  - `QUEUED` can transition to `RUNNING`, `FAILED`, or `CANCELLED`.
   - `RUNNING` can transition to `SUCCEEDED`, `RETRY_WAIT`, `FAILED`, or `CANCELLED`.
-  - `RETRY_WAIT` can transition to `QUEUED` or `CANCELLED`.
-  - Terminal states (`SUCCEEDED`, `FAILED`, `CANCELLED`) throw `IllegalStateException` on any attempted transition.
-  - Ensures a job cannot be "resurrected" once terminated.
+  - `RETRY_WAIT` can transition to `QUEUED`, `FAILED`, or `CANCELLED`.
+  - Terminal states (`SUCCEEDED`, `FAILED`, `CANCELLED`) throw `InvalidStateTransitionException` on any attempted transition.
+  - Ensures a job cannot be "resurrected" once terminated by worker threads.
 
 ### 2. `JobQueueTest.java` (Bounded Queue & Backpressure)
-- **Purpose:** Verifies bounded capacity semantics and thread-safe queue behavior.
+- **Purpose:** Verifies bounded capacity semantics, priority ordering, deduplication, and thread-safe queue behavior.
 - **Key Assertions:**
-  - Standard FIFO ordering: elements are dequeued in the exact order enqueued.
+  - Standard FIFO ordering and priority preemption with FIFO tie-breaking.
   - Non-blocking `offer()` returns `false` when capacity is reached.
-  - Blocking `take()` waits until an element is placed onto the queue.
-  - Queue `size()` and `remainingCapacity()` accurately reflect queue state.
+  - Timeout `poll(Duration)` returns queued items cleanly and `pollItem()` preserves priority.
+  - Concurrent `offer`/`pollItem`/`remove`/`clear` preserves bounds without negative size.
 
 ### 3. `RetryPolicyTest.java` (Backoff Mathematics)
 - **Purpose:** Verifies exponential backoff calculations and jitter boundaries.
@@ -66,11 +66,9 @@ All backend tests are located under `backend/src/test/java/com/taskforge/`:
 ### 5. `ExecutionEngineConcurrencyTest.java` (Multithreaded Stress Test)
 - **Purpose:** Proves thread safety, mutual exclusion, and zero race conditions under concurrent worker load.
 - **Key Assertions:**
-  - Initializes an engine with 8 concurrent worker threads.
-  - Submits a burst of 40 concurrent jobs simultaneously.
-  - Verifies all 40 jobs reach terminal `SUCCEEDED` status.
-  - Asserts that every single job is claimed and processed exactly once.
-  - Asserts that no worker thread deadlocks, leaks resources, or throws unhandled exceptions.
+  - Submits 20 concurrent jobs across 4 submitter threads into the live worker pool.
+  - Verifies all 20 jobs reach terminal `SUCCEEDED` status with `attemptCount == 1`.
+  - Asserts that multiple worker threads participate concurrently without deadlocks or double claims.
 
 ### 6. `JobControllerIntegrationTest.java` (REST & Web Layer)
 - **Purpose:** End-to-end HTTP integration testing using Spring MockMvc and in-memory database.
@@ -101,7 +99,7 @@ mvn test -Dtest=JobControllerIntegrationTest -Dspring.profiles.active=local
 
 ### Expected Output Summary:
 ```text
-Tests run: 63, Failures: 0, Errors: 0, Skipped: 0 (across 10 test classes)
+Tests run: 78, Failures: 0, Errors: 0, Skipped: 0 (across 10 test classes)
 BUILD SUCCESS
 ```
 
@@ -111,12 +109,11 @@ BUILD SUCCESS
 
 Frontend tests are located under `frontend/src/test/`:
 
-### 1. `JobStatusBadge.test.tsx` (Component & Visual Regression)
-- **Purpose:** Verifies that status badges render accessible text, distinct color palettes, and active pulse animations.
+### 1. `JobStatusBadge.test.tsx` (Component & Status Rendering)
+- **Purpose:** Verifies that `StatusBadge` renders each `JobStatus` variant with its expected `data-testid` and status label (styled with status-specific indicator dots and color classes in `StatusBadge.tsx`).
 - **Key Assertions:**
-  - Renders distinct classes for `QUEUED`, `RUNNING`, `RETRY_WAIT`, `SUCCEEDED`, `FAILED`, and `CANCELLED`.
-  - Verifies presence of accessible labels for screen readers.
-  - Checks that `RUNNING` status displays an animated spinning spinner icon.
+  - Renders badges for `QUEUED`, `RUNNING`, `RETRY_WAIT`, `SUCCEEDED`, `FAILED`, and `CANCELLED`.
+  - Verifies each badge exposes `data-testid="status-badge-<status>"` and displays the corresponding status text label.
 
 ---
 
@@ -135,5 +132,5 @@ npm run build
 ### Expected Output Summary:
 ```text
  Test Files  5 passed (5)
-      Tests  19 passed (19)
+      Tests  29 passed (29)
 ```

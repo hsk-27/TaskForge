@@ -3,10 +3,13 @@ package com.taskforge.engine;
 import com.taskforge.config.EngineProperties;
 import com.taskforge.domain.Job;
 import com.taskforge.domain.JobAttempt;
+import com.taskforge.domain.JobEvent;
 import com.taskforge.domain.JobStatus;
 import com.taskforge.domain.JobType;
 import com.taskforge.dto.response.WorkerInfoResponse;
 import com.taskforge.event.JobEventPublisher;
+import com.taskforge.event.JobLifecycleEvent;
+import com.taskforge.event.SseEventBroadcaster;
 import com.taskforge.exception.EngineShuttingDownException;
 import com.taskforge.handler.ComputeJobHandler;
 import com.taskforge.handler.JobExecutionResult;
@@ -14,16 +17,20 @@ import com.taskforge.handler.JobHandler;
 import com.taskforge.handler.JobHandlerRegistry;
 import com.taskforge.handler.JobProgressListener;
 import com.taskforge.repository.JobAttemptRepository;
+import com.taskforge.repository.JobEventRepository;
 import com.taskforge.repository.JobRepository;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -368,5 +375,211 @@ class WorkflowAndWatchdogTest {
         } finally {
             engine.shutdown();
         }
+    }
+
+    @Test
+    @DisplayName("updateQueueCapacity shrinking preserves top-capacity items without dropping item newCapacity+1")
+    void testUpdateQueueCapacityShrinkDoesNotDropOverflowBeyondCapacity() {
+        lenient().when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        EngineProperties properties = new EngineProperties();
+        properties.setWorkerCount(1);
+        properties.setQueueCapacity(10);
+        when(jobRepository.findByStatus(JobStatus.RUNNING)).thenReturn(List.of());
+
+        ExecutionEngine engine = new ExecutionEngine(
+                properties, jobRepository, attemptRepository, handlerRegistry, eventPublisher, new RetryPolicy(), transactionManager
+        );
+        engine.setPaused(true);
+        engine.start();
+        try {
+            for (int i = 1; i <= 7; i++) {
+                engine.enqueue("job-" + i, 10 - i);
+            }
+            assertEquals(7, engine.getQueue().size());
+
+            // Shrink from 10 to 5: top 5 priorities must be transferred cleanly
+            engine.updateQueueCapacity(5);
+            assertEquals(5, engine.getQueue().getCapacity());
+            assertEquals(5, engine.getQueue().size());
+            assertEquals("job-1", engine.getQueue().poll());
+            assertEquals("job-2", engine.getQueue().poll());
+            assertEquals("job-3", engine.getQueue().poll());
+            assertEquals("job-4", engine.getQueue().poll());
+            assertEquals("job-5", engine.getQueue().poll());
+            assertNull(engine.getQueue().poll());
+        } finally {
+            engine.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("watchdogCheckStalledJobs detects stalled RUNNING jobs even when ingestion is paused")
+    void testWatchdogRunsWhileEnginePaused() {
+        lenient().when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        EngineProperties properties = new EngineProperties();
+        properties.setWorkerCount(1);
+        properties.setStaleJobTimeoutMinutes(1);
+        when(jobRepository.findByStatus(JobStatus.RUNNING)).thenReturn(List.of());
+
+        ExecutionEngine engine = new ExecutionEngine(
+                properties, jobRepository, attemptRepository, handlerRegistry, eventPublisher, new RetryPolicy(), transactionManager
+        );
+
+        Job stalled = new Job("Stalled-While-Paused", JobType.COMPUTE, 0, "{}", 2);
+        stalled.setId("stalled-paused-1");
+        stalled.markRunning("taskforge-worker-0", Instant.now().minusSeconds(600));
+
+        when(jobRepository.findByStatusAndStartedAtBefore(eq(JobStatus.RUNNING), any(Instant.class)))
+                .thenReturn(List.of(stalled));
+        when(jobRepository.findById("stalled-paused-1")).thenReturn(Optional.of(stalled));
+        when(attemptRepository.findByJobIdOrderByAttemptNumberAsc("stalled-paused-1")).thenReturn(List.of());
+
+        engine.start();
+        try {
+            engine.setPaused(true);
+            engine.watchdogCheckStalledJobs();
+            assertEquals(JobStatus.RETRY_WAIT, stalled.getStatus());
+            verify(jobRepository).save(stalled);
+        } finally {
+            engine.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("JobEventPublisher emits id + createdAt and defers SSE broadcast until transaction commit")
+    void testJobEventPublisherDefersSseUntilAfterCommit() {
+        JobEventRepository mockEventRepo = mock(JobEventRepository.class);
+        SseEventBroadcaster mockBroadcaster = mock(SseEventBroadcaster.class);
+        JobEventPublisher publisher = new JobEventPublisher(mockEventRepo, mockBroadcaster);
+
+        when(mockEventRepo.save(any(JobEvent.class))).thenAnswer(inv -> {
+            JobEvent evt = inv.getArgument(0);
+            evt.setId(42L);
+            return evt;
+        });
+
+        TransactionSynchronizationManager.initSynchronization();
+        TransactionSynchronizationManager.setActualTransactionActive(true);
+        try {
+            publisher.publishEvent("job-1", "Test Job", "JOB_SUBMITTED", JobStatus.QUEUED, "Submitted", null);
+            // Must NOT broadcast before commit
+            verify(mockBroadcaster, never()).broadcast(any());
+
+            for (TransactionSynchronization sync : TransactionSynchronizationManager.getSynchronizations()) {
+                sync.afterCommit();
+            }
+
+            ArgumentCaptor<JobLifecycleEvent> captor = ArgumentCaptor.forClass(JobLifecycleEvent.class);
+            verify(mockBroadcaster, times(1)).broadcast(captor.capture());
+            assertEquals(42L, captor.getValue().id());
+            assertNotNull(captor.getValue().createdAt());
+            assertEquals("job-1", captor.getValue().jobId());
+        } finally {
+            TransactionSynchronizationManager.setActualTransactionActive(false);
+            TransactionSynchronizationManager.clearSynchronization();
+        }
+    }
+
+    @Test
+    @DisplayName("interruptJobIfRunning interrupts busy worker even after scale-down moved it to drainingWorkers")
+    void testInterruptJobIfRunningFindsDrainingWorker() throws Exception {
+        lenient().when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        EngineProperties properties = new EngineProperties();
+        properties.setWorkerCount(2);
+        when(jobRepository.findByStatus(JobStatus.RUNNING)).thenReturn(List.of());
+
+        Job runningJob = new Job("Long-Draining-Job", JobType.SIMULATED_IO, 0, "{}", 1);
+        runningJob.setId("drain-job-1");
+        when(jobRepository.findById("drain-job-1")).thenReturn(Optional.of(runningJob));
+
+        CountDownLatch startedLatch = new CountDownLatch(1);
+        CountDownLatch interruptedLatch = new CountDownLatch(1);
+        when(handlerRegistry.getHandler(JobType.SIMULATED_IO)).thenReturn(new JobHandler() {
+            @Override
+            public JobType supportsType() {
+                return JobType.SIMULATED_IO;
+            }
+
+            @Override
+            public JobExecutionResult execute(Job job, String workerId) throws Exception {
+                startedLatch.countDown();
+                try {
+                    Thread.sleep(5000);
+                } catch (InterruptedException e) {
+                    interruptedLatch.countDown();
+                    throw e;
+                }
+                return JobExecutionResult.success("ok", "ok");
+            }
+        });
+
+        ExecutionEngine engine = new ExecutionEngine(
+                properties, jobRepository, attemptRepository, handlerRegistry, eventPublisher, new RetryPolicy(), transactionManager
+        );
+        engine.start();
+        try {
+            engine.enqueue("drain-job-1", 0);
+            assertTrue(startedLatch.await(3, TimeUnit.SECONDS));
+
+            // Scale down to 1 while drain-job-1 is busy; scale back up to 2 immediately
+            engine.adjustWorkerCount(1);
+            engine.adjustWorkerCount(2);
+
+            assertTrue(engine.interruptJobIfRunning("drain-job-1"));
+            assertTrue(interruptedLatch.await(3, TimeUnit.SECONDS));
+        } finally {
+            engine.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("Delayed jobs exclude scheduled delaySeconds from queueWaitDurationMs")
+    void testDelayedJobExcludesDelayFromQueueWaitDurationMs() throws Exception {
+        Job delayed = new Job("Delayed-Metric-Job", JobType.COMPUTE, 0, "{}", 3);
+        delayed.setCreatedAt(Instant.now().minusSeconds(60));
+        delayed.setStatus(JobStatus.RETRY_WAIT);
+        delayed.setQueuedAt(null);
+        delayed.setScheduledExecutionAt(Instant.now().minusMillis(50));
+
+        delayed.markRequeued();
+        Thread.sleep(20);
+        delayed.markRunning("taskforge-worker-0", Instant.now());
+
+        assertNotNull(delayed.getQueueWaitDurationMs());
+        assertTrue(delayed.getQueueWaitDurationMs() < 5000,
+                "Expected queueWaitDurationMs to exclude 60s scheduled delay, got " + delayed.getQueueWaitDurationMs());
+    }
+
+    @Test
+    @DisplayName("recordSuccess heals cascade-FAILED and cascade-CANCELLED dependents and emits JOB_HEALED")
+    void testRecordSuccessHealsBothFailedAndCancelledDependents() {
+        lenient().when(transactionManager.getTransaction(any())).thenReturn(new SimpleTransactionStatus());
+        ExecutionEngine engine = new ExecutionEngine(
+                new EngineProperties(), jobRepository, attemptRepository, handlerRegistry, eventPublisher, new RetryPolicy(), transactionManager
+        );
+
+        Job parent = new Job("Retried-Parent", JobType.COMPUTE, 0, "{}", 2);
+        parent.setId("parent-heal");
+        parent.markRunning("w1", Instant.now());
+
+        Job failedDep = new Job("Cascade-Failed-Dep", JobType.COMPUTE, 0, "{\"dependsOnJobId\":\"parent-heal\"}", 2);
+        failedDep.setId("dep-fail");
+        failedDep.markFailed("Dependency failure: Prerequisite step parent-heal failed permanently", Instant.now());
+
+        Job cancelledDep = new Job("Cascade-Cancelled-Dep", JobType.COMPUTE, 0, "{\"dependsOnJobId\":\"parent-heal\"}", 2);
+        cancelledDep.setId("dep-cancel");
+        cancelledDep.markCancelled("Pipeline aborted: Prerequisite step parent-heal was cancelled by operator");
+
+        when(jobRepository.findById("parent-heal")).thenReturn(Optional.of(parent));
+        when(jobRepository.findDependentJobs("parent-heal")).thenReturn(List.of(failedDep, cancelledDep));
+        when(jobRepository.saveAndFlush(any(Job.class))).thenAnswer(inv -> inv.getArgument(0));
+
+        engine.recordSuccess("parent-heal", null, "w1", JobExecutionResult.success("ok", "ok"));
+
+        assertEquals(JobStatus.SUCCEEDED, parent.getStatus());
+        assertEquals(JobStatus.QUEUED, failedDep.getStatus());
+        assertEquals(JobStatus.QUEUED, cancelledDep.getStatus());
+        verify(eventPublisher).publishEvent(eq(failedDep), eq("JOB_HEALED"), any());
+        verify(eventPublisher).publishEvent(eq(cancelledDep), eq("JOB_HEALED"), any());
     }
 }

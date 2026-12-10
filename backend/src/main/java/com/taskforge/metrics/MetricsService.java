@@ -43,8 +43,8 @@ public class MetricsService {
         Double avgWait = jobRepository.getAverageQueueWaitDurationMs();
         double avgWaitMs = avgWait != null ? Math.round(avgWait * 10.0) / 10.0 : 0.0;
 
-        // Measured real throughput: jobs completed within the trailing 60 seconds
-        long recentCompletions = jobRepository.countByCompletedAtAfter(Instant.now().minusSeconds(60));
+        // Measured real throughput: successfully completed jobs within the trailing 60 seconds
+        long recentCompletions = jobRepository.countByStatusAndCompletedAtAfter(JobStatus.SUCCEEDED, Instant.now().minusSeconds(60));
         double throughput = (double) recentCompletions;
 
         List<Object[]> rawFailures = jobRepository.getTopFailureReasons(PageRequest.of(0, 5));

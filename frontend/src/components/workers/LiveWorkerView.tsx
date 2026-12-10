@@ -175,7 +175,7 @@ export const LiveWorkerView: React.FC<LiveWorkerViewProps> = ({ status, onScaleW
                     <div className="flex justify-between items-center text-xs font-mono">
                       <span className="text-zinc-500">Elapsed:</span>
                       <span className="text-emerald-400 font-semibold">
-                        {worker.elapsedMs ? `${worker.elapsedMs} ms` : 'Measuring...'}
+                        {worker.elapsedMs != null ? `${worker.elapsedMs} ms` : 'Measuring...'}
                       </span>
                     </div>
 
@@ -206,7 +206,7 @@ export const LiveWorkerView: React.FC<LiveWorkerViewProps> = ({ status, onScaleW
               <div className="mt-4 pt-2.5 border-t border-white/[0.08] flex items-center justify-between text-[11px] font-mono text-zinc-500">
                 <span>Completed: {worker.totalProcessed ?? 0}</span>
                 <span>Failed: {worker.totalFailed ?? 0}</span>
-                <span>Avg: {worker.avgDurationMs ? `${worker.avgDurationMs}ms` : '0ms'}</span>
+                <span>Avg: {worker.avgDurationMs != null ? `${worker.avgDurationMs}ms` : '0ms'}</span>
               </div>
             </div>
           );

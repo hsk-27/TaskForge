@@ -27,7 +27,10 @@ export const RecentEventsFeed: React.FC<RecentEventsFeedProps> = ({ events, sseC
           </div>
         ) : (
           events.map((event, idx) => {
-            const time = new Date(event.createdAt).toLocaleTimeString();
+            const parsedDate = event.createdAt ? new Date(event.createdAt) : null;
+            const time = parsedDate && !Number.isNaN(parsedDate.getTime())
+              ? parsedDate.toLocaleTimeString()
+              : '—';
             const isFailure = event.eventType.includes('FAIL') || event.eventType.includes('STALLED');
             const isSuccess = event.eventType.includes('SUCCEED');
             const isRetry = event.eventType.includes('RETRY');
@@ -47,7 +50,7 @@ export const RecentEventsFeed: React.FC<RecentEventsFeedProps> = ({ events, sseC
 
             return (
               <div
-                key={event.id || idx}
+                key={event.id != null ? event.id : `${event.jobId}-${event.eventType}-${idx}`}
                 className="p-2.5 bg-[#16171b] border border-white/[0.05] rounded-md flex items-start gap-3 hover:border-white/[0.12] transition-colors"
               >
                 <span className="text-zinc-500 font-mono text-[11px] shrink-0 pt-0.5">{time}</span>

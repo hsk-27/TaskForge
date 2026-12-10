@@ -123,15 +123,21 @@ public class AssistantService {
                 || msg.startsWith("what ")
                 || msg.startsWith("why ")
                 || msg.startsWith("explain ")
+                || msg.startsWith("tell me")
                 || msg.startsWith("show me")
+                || msg.startsWith("can i ")
+                || msg.startsWith("can you explain")
                 || msg.contains("schema")
+                || msg.contains("example")
                 || msg.contains("curl")) {
             return false;
         }
-        return msg.contains("submit") || msg.contains("launch") || msg.contains("start batch") ||
-                msg.contains("replay dlq") || msg.contains("retry failed") ||
-                msg.contains("cancel all") || msg.contains("cancel pending") ||
-                msg.contains("purge") || msg.contains("pause engine") || msg.contains("resume engine");
+        return msg.contains("submit sample") || msg.contains("submit smoke") || msg.contains("submit test")
+                || msg.contains("submit 5") || msg.contains("launch sample") || msg.contains("launch smoke")
+                || msg.contains("dispatch 5-job smoke test") || msg.contains("start batch")
+                || msg.contains("replay dlq") || msg.contains("replay all") || msg.contains("retry failed")
+                || msg.contains("cancel all") || msg.contains("cancel pending")
+                || msg.contains("purge") || msg.contains("pause engine") || msg.contains("resume engine");
     }
 
     private ChatResponse executeAction(String actionId, String persona, Map<String, Object> snapshot) {
@@ -141,17 +147,18 @@ public class AssistantService {
 
         switch (actionId.toUpperCase()) {
             case "SUBMIT_SAMPLE" -> {
-                BatchJobRequest batch = new BatchJobRequest(5, "assistant-demo", JobType.COMPUTE, 1, 0.0, 150, 3, null, false);
+                int effectiveMaxAttempts = properties.getMaxAttempts();
+                BatchJobRequest batch = new BatchJobRequest(5, "assistant-demo", JobType.COMPUTE, 1, 0.0, 150, effectiveMaxAttempts, null, false);
                 BatchJobResponse res = jobService.createBatch(batch);
                 reply.append("### Action Executed: 5 Sample Compute Jobs Dispatched\n\n")
                         .append("Successfully submitted **5 compute tasks** (`assistant-demo-001..005`) into TaskForge.\n")
                         .append("- **Initial Priority:** 1\n")
-                        .append("- **Max Attempts:** 3\n")
+                        .append("- **Max Attempts:** ").append(effectiveMaxAttempts).append("\n")
                         .append("- **Submitted Count:** ").append(res.submittedCount()).append("\n");
                 if (res.rejectedCount() > 0) {
                     reply.append("- **Buffered (Queue Backpressure):** ").append(res.rejectedCount()).append("\n");
                 }
-                reply.append("\nWatch the worker threads pick them up live in the **Live Workers** tab.");
+                reply.append("\nWatch the worker threads pick them up live in the **Worker Fleet** tab.");
             }
             case "REPLAY_DLQ" -> {
                 int count = jobService.replayDlq();
@@ -218,13 +225,27 @@ public class AssistantService {
         StringBuilder reply = new StringBuilder();
         List<ChatAction> actions = new ArrayList<>();
 
-        if (msg.contains("producer") || msg.contains("consumer") || msg.contains("queue") || msg.contains("buffer")) {
+        if (msg.contains("dlq") || msg.contains("dead letter") || msg.contains("root cause") || msg.contains("failed")) {
+            long failedJobs = (long) snapshot.get("failedJobs");
+            reply.append("### SRE Incident Triage: Dead Letter Queue (DLQ) Diagnostics\n\n");
+            if (failedJobs == 0) {
+                reply.append("✅ **Zero Quarantined Failures:** The Dead Letter Queue is currently empty.");
+            } else {
+                reply.append("Detected **").append(failedJobs).append("** permanently failed job(s) in DLQ. Top root causes:\n\n");
+                var topReasons = jobRepository.getTopFailureReasons(PageRequest.of(0, 3));
+                for (Object[] r : topReasons) {
+                    reply.append("- `").append(SecretRedactor.redactText(String.valueOf(r[0]))).append("`: **").append(r[1]).append(" occurrences**\n");
+                }
+                reply.append("\nOnce upstream faults are mitigated, replay failed tasks safely with **Replay All DLQ**.");
+                actions.add(new ChatAction("REPLAY_DLQ", "Replay All DLQ", "Requeue failed tasks", "/api/v1/jobs/dlq/replay", "POST"));
+            }
+        } else if (msg.contains("producer") || msg.contains("consumer") || msg.contains("queue") || msg.contains("buffer")) {
             reply.append("### Architecture Diagnostic: Producer-Consumer Architecture\n\n")
                     .append("**System Design Specification:**\n\n")
                     .append("- **Producers:** Ingesting services submitting via REST API (`POST /api/v1/jobs`). They persist task records and offer IDs to the execution buffer.\n")
-                    .append("- **Bounded Buffer (`JobQueue.java`):** Wraps Java's `PriorityBlockingQueue` with a lock-free CAS `AtomicInteger` to enforce a strict upper bound capacity. This provides **backpressure** (HTTP 429) to prevent Out-Of-Memory crashes during ingress traffic spikes.\n")
+                    .append("- **Bounded Buffer (`JobQueue.java`):** Guards a `PriorityQueue<QueuedJobItem>` and `HashSet<String>` deduplication index with a single `ReentrantLock` + `Condition` to enforce strict upper bound capacity and backpressure (HTTP 429) without Out-Of-Memory crashes.\n")
                     .append("- **Consumers:** A pool of dedicated OS worker threads (`taskforge-worker-0..N`) execute an infinite loop in `WorkerThread.run()`, pulling tasks and dispatching them to workload handlers.\n\n")
-                    .append("**Engineering Invariant:** Priority ordering is O(log N) heap insertion, but deduplication is O(1) via a `ConcurrentHashMap`-backed membership set.");
+                    .append("**Engineering Invariant:** Priority ordering is O(log N) heap insertion, while membership deduplication is O(1) via the lock-guarded `HashSet`.");
         } else if (msg.contains("two phase") || msg.contains("transaction") || msg.contains("starvation") || msg.contains("hikaricp")) {
             reply.append("### Reliability Architecture: Two-Phase Transaction Decoupling\n\n")
                     .append("**Incident Prevention (HikariCP Connection Pool Starvation Guard):**\n\n")
@@ -237,9 +258,9 @@ public class AssistantService {
         } else if (msg.contains("backoff") || msg.contains("jitter") || msg.contains("thundering herd") || msg.contains("retry")) {
             reply.append("### Reliability Engineering: Exponential Backoff & Jitter\n\n")
                     .append("**Thundering Herd Mitigation:**\n\n")
-                    .append("- If 100 jobs fail simultaneously because a downstream dependency dips for 1 second, retrying with fixed exponential delays ($2^n$) causes all 100 jobs to retry at the exact same millisecond, re-saturating the recovering service.\n")
+                    .append("- If 100 jobs fail simultaneously because a downstream dependency dips for 1 second, retrying with fixed exponential delays (`2^n`) causes all 100 jobs to retry at the exact same millisecond, re-saturating the recovering service.\n")
                     .append("- In `RetryPolicy.java`, TaskForge applies **Full Randomized Jitter**:\n")
-                    .append("  $$\\text{Delay} = \\text{Base} \\times 2^{(\\text{attempt}-1)} \\pm (\\text{Delay} \\times \\text{JitterFactor} \\times \\text{random}())$$\n")
+                    .append("  `Delay = min(MaxBackoff, BaseBackoff * 2^(attempt - 1)) +/- (Delay * JitterFactor * random())`\n")
                     .append("- This breaks thread synchronization and distributes retry traffic evenly across the time continuum.");
         } else if (msg.contains("websocket") || msg.contains("sse") || msg.contains("polling") || msg.contains("stream")) {
             reply.append("### Telemetry Pipeline: Server-Sent Events (SSE) vs WebSockets\n\n")
@@ -432,7 +453,7 @@ public class AssistantService {
         } else {
             reply.append("### TaskForge Developer & Architecture Assistant\n\n")
                     .append("Ask me about endpoint contracts, JSON payload schemas, concurrency primitives, or testing strategies.\n\n")
-                    .append("- **Spring Boot Profile:** `default` (embedded H2) / `postgres`\n")
+                    .append("- **Spring Boot Profile:** `local` (embedded H2) / `postgres`\n")
                     .append("- **SSE Stream:** `GET /api/v1/events/stream`\n")
                     .append("- **Swagger Documentation:** `http://localhost:8080/swagger-ui.html`\n\n")
                     .append("**Quick Developer Queries:**\n")
@@ -470,7 +491,7 @@ public class AssistantService {
                     .append("1. **Customers ordering food (You / API):** When customers order 50 meals at once, the cashiers can't cook the food immediately. They write order tickets.\n")
                     .append("2. **The Order Ticket Rack (`JobQueue`):** The tickets sit in a line. The rack can only hold 100 tickets. If it gets full, the restaurant politely asks new customers to wait (that's **backpressure**).\n")
                     .append("3. **The Chefs (`Worker Threads`):** There are ").append(snapshot.get("totalWorkers")).append(" chefs working at the stoves. Each chef takes one order ticket at a time, cooks it, marks it finished, and takes the next ticket.\n")
-                    .append("4. **Spilled Soup (`Automatic Retry`):** If a chef accidentally drops a soup, they don't give up. They wait a moment and re-cook it up to 3 times before finally discarding the ticket to the **Dead Letter Bin**.\n\n")
+                    .append("4. **Spilled Soup (`Automatic Retry`):** If a chef accidentally drops a soup, they don't give up. They wait a moment and re-cook it up to ").append(properties.getMaxAttempts()).append(" times before finally discarding the ticket to the **Dead Letter Bin**.\n\n")
                     .append("TaskForge does this for computers: it takes heavy tasks, lines them up safely, and uses background workers so your computer never freezes!");
             actions.add(new ChatAction("SUBMIT_SAMPLE", "Try Cooking 5 Orders", "Launch 5 test tasks", "/api/v1/jobs/batch", "POST"));
         } else if (msg.contains("status") || msg.contains("how is it") || msg.contains("fine")) {
