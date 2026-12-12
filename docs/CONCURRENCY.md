@@ -22,7 +22,7 @@ sequenceDiagram
     DB-->>Service: Commit batch rows
     Service->>Queue: offer(jobId) post-commit up to capacity
     Note over Service,Queue: Overflow tasks remain QUEUED in DB for periodic drain
-    Service-->>Client: 202 Accepted (Submitted & Backpressured counts)
+    Service-->>Client: 202 Accepted (Submitted & Buffered counts)
 
     loop Worker Thread Loop
         Worker->>Queue: poll(200ms)
@@ -67,8 +67,8 @@ In naive architectures, asynchronous tasks are accepted into unbounded in-memory
 
 **TaskForge Solution**:
 `JobQueue` guards a priority heap (`PriorityQueue<QueuedJobItem>`) and `HashSet<String>` deduplication index with a single `ReentrantLock` and hard capacity ceiling (default: 100).
-- When a single job is submitted, `queue.offer(jobId, priority)` is invoked post-commit.
-- If capacity is reached on `POST /api/v1/jobs`, `offer` returns `false`, and an explicit `QueueFullException` (HTTP 429 Too Many Requests) is thrown.
+- Every non-delayed single-job submission shares a fair admission lock with queue producers and capacity changes. For immediately ready jobs (no prerequisite or an already-succeeded prerequisite), the lock covers the capacity check, persistence, and post-commit `queue.offer(jobId, priority)`.
+- All queue producers and capacity changes use the same lock, so another producer cannot consume the checked slot between persistence and enqueue. A full queue returns HTTP 429; delayed jobs and unready DAG children remain persisted for later processing.
 - For batch submissions (`POST /api/v1/jobs/batch`), tasks are persisted cleanly in DB and enqueued up to capacity post-commit; overflow tasks remain `QUEUED` and are drained by `drainPendingDbJobs()`.
 
 ### 2.2 Decoupled Database Transactions

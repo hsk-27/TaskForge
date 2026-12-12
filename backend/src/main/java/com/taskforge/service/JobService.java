@@ -54,6 +54,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -73,6 +74,7 @@ public class JobService {
     private final EngineProperties engineProperties;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactionTemplate;
+    private final ReentrantReadWriteLock ingressLock = new ReentrantReadWriteLock(true);
 
     public JobService(
             JobRepository jobRepository,
@@ -110,6 +112,23 @@ public class JobService {
     private record ReplayOutcome(int replayedCount, List<EnqueueTarget> readyToEnqueue) {}
 
     public JobResponse createJob(CreateJobRequest request) {
+        var lock = ingressLock.readLock();
+        lock.lock();
+        try {
+            if (requiresQueueAdmissionLock(request)) {
+                return executionEngine.withQueueAdmission(() -> createJobWithIngressLock(request));
+            }
+            return createJobWithIngressLock(request);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private boolean requiresQueueAdmissionLock(CreateJobRequest request) {
+        return request.resolvedDelaySeconds() <= 0;
+    }
+
+    private JobResponse createJobWithIngressLock(CreateJobRequest request) {
         String cleanKey = (request.idempotencyKey() != null && !request.idempotencyKey().isBlank())
                 ? request.idempotencyKey().trim()
                 : null;
@@ -135,7 +154,12 @@ public class JobService {
                 String sanitizedPayload = SecretRedactor.redactPayload(request.payload());
                 String parentId = executionEngine.extractDependsOnJobId(sanitizedPayload);
                 boolean hasParent = (parentId != null && !parentId.isBlank());
-                if (!isDelayed && !hasParent && executionEngine.getQueue().isFull()) {
+                boolean immediatelyReady = !hasParent;
+                if (hasParent) {
+                    Job parent = jobRepository.findById(parentId).orElse(null);
+                    immediatelyReady = parent != null && parent.getStatus() == JobStatus.SUCCEEDED;
+                }
+                if (!isDelayed && immediatelyReady && executionEngine.getQueue().isFull()) {
                     int cap = executionEngine.getQueue().getCapacity();
                     throw new QueueFullException(
                             "Execution queue capacity (" + cap + ") exceeded. Backpressure applied.", cap);
@@ -225,7 +249,7 @@ public class JobService {
                 try {
                     executionEngine.enqueue(jobId, priority);
                 } catch (QueueFullException qfe) {
-                    log.warn("Job {} persisted but rejected from immediate queue buffer (queue full)", jobId);
+                    log.warn("Job {} persisted but not added to the full queue after preflight; database draining will retry", jobId);
                 }
             }
             if (readiness != null && readiness.response() != null) {
@@ -258,6 +282,16 @@ public class JobService {
     }
 
     public BatchJobResponse createBatch(BatchJobRequest request) {
+        var lock = ingressLock.readLock();
+        lock.lock();
+        try {
+            return createBatchWithIngressLock(request);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private BatchJobResponse createBatchWithIngressLock(BatchJobRequest request) {
         BatchPersistenceOutcome persisted = transactionTemplate.execute(status -> {
             if (!executionEngine.isRunning()) {
                 throw new EngineShuttingDownException("Execution Engine is not running or shutting down");

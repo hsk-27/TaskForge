@@ -41,7 +41,7 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
 ```
 - **Error Responses**:
   - `400 Bad Request`: Input validation failed (e.g. blank name).
-  - `429 Too Many Requests`: Execution queue buffer capacity reached.
+  - `429 Too Many Requests`: Queue admission found the buffer full for an immediately ready single job (no prerequisite, or an already-succeeded prerequisite). Delayed jobs and DAG children waiting on an active prerequisite remain persisted for later processing.
 
 ### 1.2 Submit Batch of Jobs (Primary Demonstration)
 - **Method**: `POST /api/v1/jobs/batch`

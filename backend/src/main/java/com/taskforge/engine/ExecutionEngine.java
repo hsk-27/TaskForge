@@ -42,7 +42,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -67,7 +69,9 @@ public class ExecutionEngine {
     private final RetryPolicy retryPolicy;
     private final TransactionTemplate transactionTemplate;
 
+    private final ReentrantLock queueAdmissionLock = new ReentrantLock(true);
     private final ReentrantReadWriteLock queueLock = new ReentrantReadWriteLock();
+    private final ReentrantReadWriteLock maintenanceLock = new ReentrantReadWriteLock(true);
     private volatile JobQueue queue;
 
     private final Map<String, WorkerThread> workers = new ConcurrentHashMap<>();
@@ -164,28 +168,43 @@ public class ExecutionEngine {
     }
 
     public void enqueue(String jobId, int priority) {
-        queueLock.readLock().lock();
-        try {
-            if (!isRunning.get()) {
-                throw new EngineShuttingDownException("Execution Engine is not running or shutting down");
+        withQueueAdmission(() -> {
+            queueLock.readLock().lock();
+            try {
+                if (!isRunning.get()) {
+                    throw new EngineShuttingDownException("Execution Engine is not running or shutting down");
+                }
+                boolean enqueued = queue.offer(jobId, priority);
+                if (!enqueued) {
+                    throw new QueueFullException(
+                            "Execution queue capacity (" + queue.getCapacity() + ") exceeded. Backpressure applied.",
+                            queue.getCapacity());
+                }
+                return null;
+            } finally {
+                queueLock.readLock().unlock();
             }
-            boolean enqueued = queue.offer(jobId, priority);
-            if (!enqueued) {
-                throw new QueueFullException(
-                        "Execution queue capacity (" + queue.getCapacity() + ") exceeded. Backpressure applied.",
-                        queue.getCapacity());
-            }
-        } finally {
-            queueLock.readLock().unlock();
-        }
+        });
     }
 
     private boolean offerToCurrentQueue(String jobId, int priority) {
-        queueLock.readLock().lock();
+        return withQueueAdmission(() -> {
+            queueLock.readLock().lock();
+            try {
+                return queue.offer(jobId, priority);
+            } finally {
+                queueLock.readLock().unlock();
+            }
+        });
+    }
+
+    /** Serializes queue capacity checks and additions across all queue producers. */
+    public <T> T withQueueAdmission(Supplier<T> action) {
+        queueAdmissionLock.lock();
         try {
-            return queue.offer(jobId, priority);
+            return action.get();
         } finally {
-            queueLock.readLock().unlock();
+            queueAdmissionLock.unlock();
         }
     }
 
@@ -199,12 +218,15 @@ public class ExecutionEngine {
     }
 
     public void clearQueue() {
-        queueLock.readLock().lock();
-        try {
-            queue.clear();
-        } finally {
-            queueLock.readLock().unlock();
-        }
+        withQueueAdmission(() -> {
+            queueLock.readLock().lock();
+            try {
+                queue.clear();
+            } finally {
+                queueLock.readLock().unlock();
+            }
+            return null;
+        });
     }
 
     public synchronized void adjustWorkerCount(int targetCount) {

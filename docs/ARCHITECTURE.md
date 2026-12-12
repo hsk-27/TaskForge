@@ -154,14 +154,11 @@ TaskForge does not use indiscriminate `new Thread()` instantiation or raw unboun
       }
   }
   ```
-- Uncaught exceptions inside handlers are trapped and recorded as job failures; **they never crash the worker thread itself**.
+- Exceptions thrown by handlers are caught and the engine attempts to record them as job failures. A persistence failure may still prevent the outcome from being recorded until recovery.
 
 ### Bounded In-Memory Queue & Backpressure
 - Backed by a lock-guarded `PriorityQueue<QueuedJobItem>` with O(1) deduplication and configurable bounded capacity (default: `100`).
-- When a single-job submission attempts to enqueue beyond capacity:
-  - `JobQueue.offer(jobId, priority)` returns `false`.
-  - The service throws `QueueFullException`.
-  - The controller returns HTTP 429 (Too Many Requests) with a descriptive JSON error body and queue capacity.
+- Every non-delayed single-job submission shares a fair admission lock with queue producers and capacity changes. The service checks capacity before persistence when the job can run immediately (no prerequisite, or an already-succeeded prerequisite) and returns HTTP 429 if the buffer is full. Delayed jobs and jobs waiting on an active prerequisite remain persisted for scheduled processing.
 
 ---
 
