@@ -72,7 +72,7 @@ flowchart TD
 
 ## 2. Layered Responsibilities
 
-TaskForge strictly adheres to clean architectural layering:
+TaskForge separates HTTP handling, orchestration, domain state, persistence, events, and workload handlers:
 
 | Layer | Responsibility | Components |
 |---|---|---|
@@ -130,7 +130,7 @@ sequenceDiagram
 ```
 
 ### Why this matters:
-1. **Connection Pool Health:** A pool with 10 connections can service 50+ concurrent workers without connection starvation, because each transaction takes < 5 milliseconds.
+1. **Connection Pool Health:** Handler execution does not hold database connections. The pool serves short claim/finalization transactions and other API work; throughput depends on configured pool size and database latency.
 2. **Crash Resilience:** If a worker thread or the JVM crashes during handler execution, the database already records that the job was `RUNNING` with its start time and attempt record. Recovery can safely identify and reconcile it upon restart.
 
 ---
@@ -173,11 +173,11 @@ Real-time UI telemetry must be non-blocking and low-latency without constant fro
 
 ---
 
-## 6. Distributed Idempotency & Deduplication Engine
+## 6. Database-Enforced Idempotency & Deduplication
 
 In high-concurrency distributed systems, network retries from upstream clients often resubmit the same task. Without deduplication, this leads to double-execution bugs (e.g. charging a payment twice).
 
-TaskForge implements a database-enforced deduplication engine:
+TaskForge implements a database-enforced submission deduplication mechanism:
 1. **Flyway Migrations:**
    - `V2__add_idempotency_key.sql` enforces unique index `idx_jobs_idempotency_key` on `jobs(idempotency_key)`.
    - `V3__add_queued_at.sql` tracks active queue entry time separately from creation time for delayed tasks.

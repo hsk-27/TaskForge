@@ -77,9 +77,9 @@ Holding an active database connection and open transaction during slow I/O or CP
 - Database locks remain held, blocking read and write queries.
 
 **TaskForge Solution**:
-1. **Transaction 1 (Claim)**: Runs in ~2 milliseconds. Verifies state is `QUEUED`, transitions to `RUNNING`, records the attempt, commits, and releases the DB connection back to the Hikari pool.
+1. **Transaction 1 (Claim)**: Verifies state is `QUEUED`, transitions to `RUNNING`, records the attempt, commits, and releases the DB connection back to the Hikari pool. Duration depends on database and system load.
 2. **Execution Phase**: The worker thread executes the handler (`Compute`, `DataProcessing`, `SimulatedIo`, etc.) for 100ms - 5000ms **with zero open database transactions**.
-3. **Transaction 2 (Result)**: Runs in ~2 milliseconds. Re-reads the job, writes the final state (`SUCCEEDED`, `FAILED`, or `RETRY_WAIT`), commits, and releases the connection.
+3. **Transaction 2 (Result)**: Re-reads the job, writes the final state (`SUCCEEDED`, `FAILED`, or `RETRY_WAIT`), commits, and releases the connection. Duration depends on database and system load.
 
 ### 2.3 Double Claiming Prevention
 If multiple workers concurrently attempt to claim the same job:

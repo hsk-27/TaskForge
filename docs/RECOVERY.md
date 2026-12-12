@@ -51,7 +51,7 @@ flowchart TD
 > **No Exactly-Once Execution Guarantee**
 > Recovering database records is **not** equivalent to guaranteeing that external side effects were executed exactly once.
 
-In systems engineering, guaranteeing "exactly-once" execution across independent failure domains (JVM process vs external service or database) is fundamentally impossible without two-phase commit (2PC) or distributed transactions, both of which introduce severe performance and availability penalties (CAP theorem).
+This engine cannot atomically commit both its local job state and an independent external side effect. A distributed transaction protocol can coordinate some systems, but it adds operational complexity; downstream idempotency is usually the simpler protection.
 
 Consider this failure window:
 1. A worker thread executes a payment charge or external email API call.
@@ -61,7 +61,7 @@ Consider this failure window:
 5. The email or charge is sent a second time (**at-least-once execution**).
 
 ### Recommended Solution: Idempotency
-Because TaskForge guarantees **at-least-once execution** under crash recovery, production workloads must be designed to be **idempotent**:
-- Use unique idempotency keys (derived from `job.getId() + "-" + attemptNumber`).
+Crash recovery can cause **at-least-once attempts** when a handler performed an external side effect before the job result was committed. Production handlers should make those side effects **idempotent**:
+- Use a stable idempotency key derived from `job.getId()` and reuse it on every attempt. If one job makes multiple external calls, add a stable side-effect name, not the attempt number.
 - Ensure downstream database updates use upserts (`INSERT ... ON CONFLICT DO UPDATE`) rather than raw inserts.
 - Rely on external APIs that accept client request tokens to discard duplicate calls.

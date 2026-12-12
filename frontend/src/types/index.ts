@@ -120,6 +120,7 @@ export interface PaginatedResponse<T> {
 
 export interface BatchJobResponse {
   submittedCount: number;
+  /** Legacy field name: persisted jobs staged outside the in-memory queue due to backpressure. */
   rejectedCount: number;
   jobIds: string[];
   message: string;

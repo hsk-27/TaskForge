@@ -4,6 +4,7 @@ package com.taskforge.domain;
  * Explicit state machine for TaskForge Job lifecycle.
  *
  * State Machine Graph:
+ * New job    ──> RETRY_WAIT (when created with a delay)
  * QUEUED     ──> RUNNING ──> SUCCEEDED (terminal)
  *                 │    │
  *                 │    └───> RETRY_WAIT ──> QUEUED

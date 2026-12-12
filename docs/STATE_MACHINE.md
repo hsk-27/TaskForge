@@ -6,7 +6,8 @@ The TaskForge job execution engine enforces an explicit state machine for every 
 
 ```mermaid
 stateDiagram-v2
-    [*] --> QUEUED : Job Created (API / Batch)
+    [*] --> QUEUED : Job Created (immediate)
+    [*] --> RETRY_WAIT : Job Created with delaySeconds > 0
     
     QUEUED --> RUNNING : Claimed by Worker Thread
     QUEUED --> FAILED : Prerequisite Failure / Missing Parent
@@ -34,7 +35,7 @@ stateDiagram-v2
 |---|:---:|---|
 | `QUEUED` | No | Job has been persisted in PostgreSQL and placed into the bounded in-memory buffer awaiting an available worker thread. |
 | `RUNNING` | No | Job has been safely claimed by an OS worker thread. The execution attempt is recorded. |
-| `RETRY_WAIT` | No | Job failed a transient execution attempt, but has remaining attempts (`attemptCount < maxAttempts`). Scheduled for future retry. |
+| `RETRY_WAIT` | No | Job is waiting for a scheduled execution time. This state is used after a retryable failure and when a job is initially created with `delaySeconds > 0`. |
 | `SUCCEEDED` | **Yes** | Workload completed successfully. Final execution metrics recorded. |
 | `FAILED` | **Yes** | Job permanently failed after exhausting maximum attempts or encountering fatal unretryable errors. |
 | `CANCELLED` | **Yes** | Job was cancelled by an operator prior to completion. |
@@ -52,7 +53,7 @@ stateDiagram-v2
 | **`FAILED`** | Invalid* | Invalid | Invalid | Invalid | — | Invalid |
 | **`CANCELLED`** | Invalid* | Invalid | Invalid | Invalid | Invalid | — |
 
-*\*Note: Manual operator retry from the UI/API resets a `FAILED` or `CANCELLED` job by transitioning it to `QUEUED` via an explicit administrative command, clearing previous error messages.*
+*\*Note: Manual operator retry from the UI/API explicitly resets a `FAILED` or `CANCELLED` job to `QUEUED` and clears its current error fields. Attempt history and the attempt counter are retained; if the counter has exhausted the prior limit, the maximum is extended by three.*
 
 ---
 

@@ -1,4 +1,4 @@
-# TaskForge Enterprise — Distributed Workflow Orchestration & Resilience Engine
+# TaskForge Enterprise — Concurrent Workflow Orchestration & Resilience Engine
 
 [![Java 21](https://img.shields.io/badge/Java-21%20LTS-orange.svg)](https://www.oracle.com/java/)
 [![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.3.4-brightgreen.svg)](https://spring.io/projects/spring-boot)
@@ -11,7 +11,7 @@
 [![Tests](https://img.shields.io/badge/Automated%20Tests-107%2F107%20Passed-success.svg)](backend/src/test/)
 [![License](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-**TaskForge Enterprise** is an observable, resilient, distributed workflow orchestration platform built for high-throughput asynchronous execution, fault tolerance, and mission-critical task pipelines. Designed with the architecture and aesthetic standards of **Temporal Cloud, Datadog Workflow Automation, and Linear**, it demonstrates first-principles distributed systems engineering: custom worker fleets, bounded queue backpressure, strict two-phase database transaction decoupling, distributed idempotency deduplication, sequential DAG workflow hierarchies, SLA watchdog recovery, and real-time SSE telemetry.
+**TaskForge Enterprise** is an observable, database-backed job execution demo built with Java 21, Spring Boot, PostgreSQL/H2, React, and TypeScript. It demonstrates concurrency and distributed-systems patterns through a bounded priority queue, a per-process worker fleet, short database transactions, database-enforced idempotency keys, sequential workflows, crash recovery, and SSE telemetry. The queue, workers, and event broadcaster are local to one JVM; a PostgreSQL advisory lock and H2's file lock prevent a second TaskForge process from using the same database, but the project does not provide a shared broker or distributed worker coordination.
 
 ---
 
@@ -37,12 +37,12 @@ flowchart TD
     end
 
     subgraph CoreEngine ["Execution Engine Subsystem"]
-        IDEM["Distributed Idempotency Engine (Unique Index Deduplication)"]
+        IDEM["Database-Enforced Idempotency (Unique Index)"]
         JQ["Bounded Priority JobQueue (Capacity: 100, Backpressure HTTP 429)"]
         WP["Dynamic Worker Thread Fleet (taskforge-worker-0..N)"]
         RP["Retry Policy (Exponential Backoff + Full Randomized Jitter)"]
         DAG_ENG["DAG Topological Pipeline Scheduler & Cascade Aborter"]
-        WATCH["SLA Watchdog & Startup Crash Reconciler (@Scheduled)"]
+        WATCH["Stall Watchdog & Startup Crash Reconciler (@Scheduled)"]
         REG["Job Handlers (Compute, Data Processing, Report, Simulated I/O, Failure Demo)"]
     end
 
@@ -90,18 +90,18 @@ flowchart TD
 - Real-time thread state inspection (`IDLE`, `BUSY`, current Job ID, active attempt, elapsed execution milliseconds).
 - Live pool auto-scaling (1 to 32 threads) and Eco-Mode tuning at runtime without losing active workloads.
 
-### 2. Bounded Ingress Queue & Explicit HTTP 429 Backpressure
+### 2. Bounded Ingress Queue & HTTP 429 Backpressure
 - In-memory lock-guarded `PriorityQueue<QueuedJobItem>` + `HashSet<String>` deduplication index with configurable bounded capacity (default: 100).
-- Safeguards downstream infrastructure against traffic surges: when the bounded queue is saturated, incoming tasks are immediately rejected with **HTTP 429 Too Many Requests**, preventing Out-Of-Memory (OOM) crashes.
+- Limits the in-memory buffer during traffic bursts. An immediately enqueueable single-job submission receives **HTTP 429 Too Many Requests** when the queue is full. A fair admission lock spans its capacity check, persistence, and enqueue. Batch submissions persist overflow jobs in the database for later draining.
 
-### 3. Strict Two-Phase Transaction Decoupling (ACID-Compliant)
-- **Phase 1 (Ingress / Claim):** Microsecond database transaction claims the job (`RUNNING`), increments attempt count, commits, and frees the database connection pool immediately.
+### 3. Short Transaction Boundaries
+- **Phase 1 (Claim):** A short database transaction claims the job (`RUNNING`), increments attempt count, commits, and releases its database connection.
 - **Execution Phase:** Heavy task workloads (CPU bound, remote I/O, report generation) execute completely **outside** database transactions.
-- **Phase 2 (Finalization):** Microsecond database transaction commits the final outcome (`SUCCEEDED`, `RETRY_WAIT`, or `FAILED`). This prevents connection starvation under heavy concurrent workloads.
+- **Phase 2 (Finalization):** A short database transaction commits the final outcome (`SUCCEEDED`, `RETRY_WAIT`, or `FAILED`). Handler execution does not hold a database transaction open.
 
-### 4. Distributed Idempotency & Deduplication Engine
+### 4. Database-Enforced Idempotency & Deduplication
 - **Flyway Migration `V2__add_idempotency_key.sql`:** Enforces an absolute unique index `idx_jobs_idempotency_key` on `jobs(idempotency_key)`.
-- **Atomic Deduplication:** Inbound submissions supplying a duplicate `idempotencyKey` return the existing task immediately without repeating side effects, logging a `JOB_DEDUPLICATED` event.
+- **Atomic Deduplication:** Inbound submissions supplying a duplicate `idempotencyKey` return the existing task immediately without creating a second job row, logging a `JOB_DEDUPLICATED` event. This deduplicates submissions; it does not guarantee exactly-once handler execution after crashes.
 
 ### 5. Sequential DAG Pipelines & Cascading Aborts
 - Supports sequential multi-step workflow chains (`dependsOnJobId`, `pipelineStep`).
@@ -115,9 +115,9 @@ flowchart TD
 
 ### 7. Dual-Segment Latency Trace Bar & Diagnostic JSON Export
 - Temporal/Datadog-grade execution timeline breakdown in the task drawer:
-  - **Queue Ingress Latency (ms):** Amber segment indicating time spent waiting in the queue buffer before worker assignment.
-  - **Worker Execution Duration (ms):** Emerald segment indicating raw execution duration.
-  - **Total Latency (ms):** Cumulative turnaround time with percentage breakdown.
+  - **Initial Wait (ms):** Time from the stored queue timestamp (or creation time fallback) to the first worker assignment. For DAG children this can include time waiting on the prerequisite.
+  - **Latest Attempt Duration (ms):** Duration of the most recent execution attempt (the final attempt for a terminal job).
+  - The displayed measured time is the sum of those two fields; it excludes retry backoff and earlier attempt durations, so it is not full end-to-end turnaround.
 - **One-Click Diagnostic Trace:** Downloads a complete postmortem JSON bundle (`trace-{name}-{id}.json`) containing job metadata, DAG dependencies, execution attempts, and the lifecycle audit trail.
 
 ### 8. Exponential Backoff with Randomized Jitter
@@ -125,24 +125,24 @@ flowchart TD
   $$\text{Delay} = \min(\text{MaxBackoff}, \, \text{BaseBackoff} \times 2^{\text{attempt} - 1}) \pm (\text{Delay} \times \text{JitterFactor} \times \text{random}())$$
 - Breaks synchronization across failing tasks to avoid the "thundering herd" problem on downstream services.
 
-### 9. Startup Crash Reconciliation & SLA Watchdog
+### 9. Startup Crash Reconciliation & Stall Watchdog
 - On JVM boot or worker node failure, the crash reconciliation hook scans the database for tasks stranded in `RUNNING` state, marks the interrupted attempt as failed, and safely reschedules them.
-- A background `@Scheduled` watchdog detects zombie tasks exceeding maximum SLA execution thresholds.
+- A background `@Scheduled` watchdog detects jobs that have exceeded the configured stale-job timeout.
 
-### 10. Embedded Offline Ops Copilot (Zero External LLM APIs)
-- 100% self-contained, offline intelligence engine operating directly against live database state and queue metrics.
+### 10. Embedded Offline Ops Assistant (Zero External LLM APIs)
+- A deterministic, rule-based assistant that reads live database state and queue metrics; it does not call or use a generative model.
 - Four authentic operational modes:
   - **🛡️ SRE & Incident Triage (`SRE`):** Root cause analysis, DLQ failure triage, crash recovery diagnostics.
-  - **⚡ Cluster Operations (`OPERATOR`):** Fleet scaling, backpressure tuning, bulk maintenance triggers.
+  - **⚡ Engine Operations (`OPERATOR`):** Worker scaling, backpressure tuning, bulk maintenance triggers.
   - **💻 API & SDK Integration (`DEVELOPER`):** `curl`, Python, TypeScript snippets, and JSON schemas.
-  - **📋 Audit & Compliance (`AUDITOR`):** Transaction boundaries, SLA latency percentiles, and optimistic locking proofs.
+  - **📋 Audit & Operations (`AUDITOR`):** Attempt history, transaction boundaries, and lifecycle event records. These records are operational history, not tamper-evident compliance evidence.
 
 ### 11. "Linear Obsidian" Technical Design System
 - Modern dark engineering console styled after Linear, Vercel Geist, and Temporal:
   - Slate canvas (`#08090a`), panel surfaces (`#0f1012`), elevated cards (`#141518`), hairline borders (`border-white/[0.08]`).
   - Restrained indigo interactive accents (`#4f46e5` / `#6366f1`).
   - Client-side event throttling (350ms window) ensures a responsive 60 FPS UI even during 100-job bursts.
-  - Global Command Palette (`Ctrl+K` / `Cmd+K`) for instant cluster navigation and action execution.
+  - Global Command Palette (`Ctrl+K` / `Cmd+K`) for quick navigation and action execution.
 
 ---
 
@@ -174,7 +174,7 @@ TaskForge/
 │   │   │   ├── benchmark/               # Concurrency Scalability Benchmarks
 │   │   │   ├── dashboard/               # Metrics Cards, Workers Overview, Chart Views
 │   │   │   ├── jobs/                    # Job Table, Create Job Modal, Job Details Modal, DAG Graph
-│   │   │   ├── laboratory/              # Chaos & SLA Resilience Lab (5 Fault Scenarios)
+│   │   │   ├── laboratory/              # Failure & Recovery Lab (5 Fault Scenarios)
 │   │   │   ├── workers/                 # Live Worker Fleet View
 │   │   │   └── layout/                  # Ops TopBar, Navigation Sidebar, Command Palette Modal
 │   │   ├── types/                       # TypeScript Domain Definitions
@@ -191,7 +191,7 @@ TaskForge/
 │   ├── RECOVERY.md                      # Crash Reconciliation, Retries & Watchdog Recovery
 │   ├── STATE_MACHINE.md                 # State Transitions & Terminal Guarantees
 │   └── TESTING.md                       # Verification & Test Suite Specification
-├── docker-compose.yml                   # Production Multi-Container Orchestration
+├── docker-compose.yml                   # Local PostgreSQL Demo Stack
 ├── MANUAL_TESTING_GUIDE.md              # Operational Verification & Testing Runbook
 └── README.md                            # Primary Documentation
 ```
@@ -224,7 +224,7 @@ npm run dev
 
 ---
 
-### Option 2: Production Docker Compose
+### Option 2: PostgreSQL Docker Compose
 
 1. Create `.env` from the placeholder template and set a strong `DB_PASSWORD`:
 
@@ -242,7 +242,11 @@ docker compose up --build
 - **Frontend Console:** [http://localhost:3000](http://localhost:3000)
 - **Backend REST API:** [http://localhost:8080](http://localhost:8080)
 - **PostgreSQL Database:** `127.0.0.1:5432` (default DB `taskforge`, user `${DB_USER:-taskforge_app}`, password required via `.env`)
-- **Production Security Defaults:** Under the `postgres` profile, `ProductionConfigValidator` fails fast if credentials are unset or weak or if `TASKFORGE_CORS_ALLOWED_ORIGINS` contains unrestricted wildcards (`*`, `https://*`, etc.), Actuator exposes `/actuator/health` without details (`show-details: never`), and Swagger UI/api-docs default to disabled (`SPRINGDOC_ENABLED=false`).
+- **PostgreSQL Profile Checks:** `ProductionConfigValidator` fails fast if database credentials are unset or weak or if `TASKFORGE_CORS_ALLOWED_ORIGINS` contains unrestricted wildcards (`*`, `https://*`, etc.). Actuator health details are hidden and Swagger UI/api-docs default to disabled. These checks do not add API authentication.
+
+### Security Boundary
+
+The application does not implement user authentication or authorization. The backend binds to loopback by default; Compose listens on all interfaces inside its private container network but publishes its host ports on loopback. Database credential checks, CORS restrictions, and secret redaction do not protect endpoints from an untrusted client. If you set `SERVER_ADDRESS` to expose the backend beyond localhost, put it behind an authenticated gateway.
 
 ---
 
@@ -330,6 +334,8 @@ Comprehensive architectural and engineering runbooks are maintained in the [`doc
 | [`docs/STATE_MACHINE.md`](docs/STATE_MACHINE.md) | Task lifecycle states, transition matrices, and terminal state invariants |
 | [`docs/RECOVERY.md`](docs/RECOVERY.md) | Startup crash reconciliation, exponential backoff retries, and watchdog recovery |
 | [`docs/TESTING.md`](docs/TESTING.md) | Automated JUnit/Vitest suite details and expected output |
+| [`docs/PROJECT_CONTEXT.md`](docs/PROJECT_CONTEXT.md) | Compact codebase map, execution path, and important data semantics |
+| [`docs/PROJECT_AUDIT.md`](docs/PROJECT_AUDIT.md) | Static review findings, fixes applied, and open risks |
 | [`MANUAL_TESTING_GUIDE.md`](MANUAL_TESTING_GUIDE.md) | End-to-end verification runbook covering fault injection and resilience testing |
 
 ---

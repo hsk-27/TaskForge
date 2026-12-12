@@ -43,7 +43,7 @@ npm run dev
 4. **Observations to verify:**
    - A success notification appears in the top-right.
    - The job appears in the **Job Queues & DLQ** table.
-   - In **Cluster Event Telemetry**, a `JOB_SUBMITTED` event appears instantly.
+   - In **Engine Event Telemetry**, a `JOB_SUBMITTED` event appears instantly.
    - In the **Worker Fleet** panel, an idle worker thread changes to `BUSY`, with its progress bar and elapsed duration ticking.
    - The job transitions to `RUNNING`, then cleanly to `SUCCEEDED`.
    - Click on the job row to open the **Job Details Modal**:
@@ -52,10 +52,10 @@ npm run dev
 
 ---
 
-### Test 2: Priority Queue Preemption
+### Test 2: Priority Queue Ordering
 **Goal:** Prove that the bounded queue prioritizes high-priority jobs over lower-priority jobs regardless of submission order.
 
-1. In the header bar, click **"Pause Engine"** (turns amber **`Resume Ingestion`**).
+1. In the header bar, click **"Pause Engine"** (turns amber **`Resume Processing`**).
 2. Dispatch a Low-Priority Job:
    - Click **"Ingest Job"**.
    - Name: `low-pri-task`, Workload: `COMPUTE`, Priority: `1`. Click **Dispatch Job**.
@@ -63,7 +63,7 @@ npm run dev
    - Click **"Ingest Job"**.
    - Name: `high-pri-task`, Workload: `COMPUTE`, Priority: `10`. Click **Dispatch Job**.
 4. In the **Job Queues & DLQ** tab, observe both jobs are waiting in `QUEUED`.
-5. Click **"Resume Ingestion"** in the header.
+5. Click **"Resume Processing"** in the header.
 6. **Observations to verify:**
    - In **Worker Fleet**, notice `high-pri-task` (Priority 10) is claimed and processed **first**, even though `low-pri-task` (Priority 1) was submitted earlier.
    - Once `high-pri-task` completes, workers pick up `low-pri-task`.
@@ -79,7 +79,7 @@ npm run dev
    - 5 jobs are created: `etl-step-step01` through `etl-step-step05`.
    - `etl-step-step01` executes immediately.
    - Steps 2 through 5 remain in `QUEUED` in the database awaiting their respective prerequisites.
-   - In **Cluster Event Telemetry**, observe sequential events:
+   - In **Engine Event Telemetry**, observe sequential events:
      - `JOB_STARTED` for step 1 -> `JOB_SUCCEEDED` for step 1 -> `JOB_UNBLOCKED` for step 2 -> `JOB_STARTED` for step 2 ... down to step 5.
    - Click **Inspect** on step 2:
      - In the modal, locate the **Workflow Pipeline DAG Hierarchy** card:
@@ -127,7 +127,7 @@ npm run dev
    - Locate the worker thread running `long-running-job`.
 3. In **Job Queues & DLQ**, click the red **"Interrupt"** / **"Cancel"** button on this job row (or open **Inspect** and click **"Interrupt Worker"**).
 4. **Observations to verify:**
-   - The worker immediately halts and returns to `IDLE` within milliseconds (Java thread cooperative interruption via `Thread.currentThread().isInterrupted()`).
+- The worker responds to cooperative interruption and returns to `IDLE` after the handler exits.
    - The job status transitions to `CANCELLED`.
    - The attempt record logs outcome: `CANCELLED`.
 
@@ -136,9 +136,9 @@ npm run dev
 ### Test 6: Exponential Backoff & Retry with Jitter
 **Goal:** Verify automated retries with backoff delay for transient faults.
 
-1. Navigate to the **"Chaos & SLA Lab"** tab.
+1. Navigate to the **"Failure & Recovery Lab"** tab.
 2. Click **"Dispatch Self-Heal (15)"** (Scenario 4).
-3. Switch back to **Job Queues & DLQ** or watch the **Cluster Overview**:
+3. Switch back to **Job Queues & DLQ** or watch the **Engine Overview**:
    - Attempt 1 executes and fails.
    - Status changes to `RETRY_WAIT`.
    - Event stream shows: `RETRY_SCHEDULED: Attempt #1 failed ... Retry #2 scheduled in 2s`.
@@ -151,18 +151,18 @@ npm run dev
 
 ---
 
-### Test 7: Queue Backpressure & HTTP 429 Protection
-**Goal:** Verify the bounded queue handles saturation gracefully without OOM and enforces HTTP 429 on single-job saturation.
+### Test 7: Queue Backpressure & HTTP 429 Response
+**Goal:** Verify the bounded queue handles saturation and single-job admission returns HTTP 429 when it is full.
 
 1. In the header bar, click **"Pause Engine"**.
-2. Navigate to the **Chaos & SLA Lab** tab.
+2. Navigate to the **Failure & Recovery Lab** tab.
 3. Click **"Saturate (120 Jobs)"** (Scenario 3).
 4. **Observations to verify:**
    - The batch endpoint returns `202 Accepted`, enqueuing tasks up to queue capacity (default: 100 in local/Compose) and staging excess tasks in DB for periodic drain.
-   - A notification displays the buffered/backpressured count (`rejectedCount = 20`).
+   - A notification displays the buffered/backpressured count (`rejectedCount = 20`; this legacy field counts persisted jobs staged for later drain).
    - Submitting an additional single job via **Ingest Job** (`POST /api/v1/jobs`) while the queue is full returns HTTP `429 Too Many Requests`.
    - The database and JVM remain responsive and do not crash with `OutOfMemoryError`.
-5. Click **"Resume Ingestion"** to allow the workers to drain the queue.
+5. Click **"Resume Processing"** to allow the workers to drain the queue.
 
 ---
 
@@ -198,7 +198,7 @@ npm run dev
 ### Test 10: Dynamic Worker Pool Scaling
 **Goal:** Verify increasing and decreasing worker threads at runtime without restart.
 
-1. In the **Worker Fleet** tab, locate the **Fleet Size** controls (or **Cluster Ingress & Capacity Tuning** in Chaos & SLA Lab).
+1. In the **Worker Fleet** tab, locate the **Fleet Size** controls (or **Engine Ingress & Capacity Tuning** in the Failure & Recovery Lab).
 2. Default local config runs `2` workers (`taskforge-worker-0..1`; Docker Compose defaults to `4`).
 3. Scale workers up to `8` (pool supports `1` to `32`):
    - Click **Save** or submit.
@@ -210,15 +210,15 @@ npm run dev
 ---
 
 ### Test 11: TaskForge Ops Copilot
-**Goal:** Verify offline, zero-API intelligent cluster reliability copilot guidance and remediation actions.
+**Goal:** Verify the local rule-based assistant's guidance and remediation actions without external API calls.
 
 1. Press `Ctrl + /` (or click the **Ops Copilot** button in the header) to open the copilot drawer.
 2. **Test Persona Switching:**
    - Click **"SRE Triage"**:
      - Type: *"Why are jobs failing in the Dead Letter Queue?"*
-     - Verify response provides cluster diagnostics and triage details.
-   - Click **"Cluster Ops"**:
-     - Type: *"Show cluster health and load"*
+     - Verify response provides engine diagnostics and triage details.
+   - Click **"Engine Ops"**:
+     - Type: *"Show engine status and load"*
      - Verify response provides live active workers, queue size, and actionable execution buttons (e.g. "Run 5-Job Smoke Test", "Replay All DLQ").
      - Click an action pill (e.g. **"Run 5-Job Smoke Test"**):
        - Notice 5 jobs are automatically submitted and processed in the background!
@@ -233,7 +233,7 @@ npm run dev
 
 1. In the header bar, click **"Pause Engine"**.
 2. Create a slow I/O job (`SIMULATED_IO`, payload `{"durationMs": 10000}`).
-3. Click **"Resume Ingestion"** so a worker claims the job (`status = RUNNING`).
+3. Click **"Resume Processing"** so a worker claims the job (`status = RUNNING`).
 4. In the backend terminal, forcefully kill the process (`Ctrl + C` or terminate terminal).
 5. Restart the backend:
    ```powershell

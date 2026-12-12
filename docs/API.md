@@ -22,7 +22,7 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
   "idempotencyKey": "order-settle-txn-982314"
 }
 ```
-*Note: If `idempotencyKey` is provided and a job with this key already exists, the server atomically deduplicates the submission and returns the existing task (`201 Created`) without repeating execution side effects. If `delaySeconds > 0`, the job enters `RETRY_WAIT` status and transitions to `QUEUED` automatically once the scheduled execution timestamp is reached.*
+*Note: If `idempotencyKey` is provided and a job with this key already exists, the server atomically deduplicates the submission and returns the existing task (`201 Created`) without creating a second job row. Retries and crash recovery can still execute that job's handler again. If `delaySeconds > 0`, the job enters `RETRY_WAIT` status and transitions to `QUEUED` automatically once the scheduled execution timestamp is reached.*
 - **Response** (`201 Created`):
 ```json
 {
@@ -65,6 +65,7 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
   "message": "Submitted 100 jobs (100 enqueued immediately, 0 buffered/backpressured)"
 }
 ```
+*Compatibility note: `rejectedCount` is a legacy field name. It counts jobs persisted in the database but staged outside the in-memory queue because of backpressure; batch jobs are not rejected and are eligible for periodic draining.*
 
 ### 1.3 List Jobs (Paginated & Filtered)
 - **Method**: `GET /api/v1/jobs?status=FAILED&jobType=FAILURE_DEMO&search=sim&page=0&size=20&sortBy=createdAt&direction=DESC`
@@ -303,7 +304,7 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
   "actionId": null
 }
 ```
-*Enterprise Personas: `SRE` (Root cause analysis & incident triage), `OPERATOR` (Fleet health & capacity operations), `DEVELOPER` (SDKs & REST integration), `AUDITOR` (Compliance, SLA percentiles & ACID guarantees).*
+*Assistant modes: `SRE` (incident triage), `OPERATOR` (worker and queue controls), `DEVELOPER` (REST integration), `AUDITOR` (operational history, metrics, and transaction boundaries). The assistant is rule-based; event records are not compliance-grade evidence.*
 - **Response** (`200 OK`):
 ```json
 {
@@ -338,6 +339,6 @@ OpenAPI JSON Specification: `http://localhost:8080/api-docs`
   "How does TaskForge prevent duplicate execution with idempotency keys?",
   "Analyze queue backpressure and explain the 429 status code",
   "How does the DAG scheduler handle cascading aborts on upstream failures?",
-  "Audit the two-phase transaction boundaries and thread preemption"
+  "Audit the two-phase transaction boundaries and priority queue ordering"
 ]
 ```
