@@ -18,6 +18,7 @@ import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.context.annotation.DependsOn;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
@@ -48,9 +49,10 @@ import java.util.regex.Pattern;
 /**
  * Central TaskForge Execution Engine.
  * Orchestrates bounded priority queueing, dynamic worker fleet lifecycle,
- * decoupled two-phase DB transactions, DAG orchestration, crash recovery, and SLA watchdog.
+ * decoupled database transactions, DAG orchestration, crash recovery, and stalled-job watchdog.
  */
 @Service
+@DependsOn("databaseInstanceGuard")
 public class ExecutionEngine {
     private static final Logger log = LoggerFactory.getLogger(ExecutionEngine.class);
 

@@ -4,7 +4,7 @@
 
 TaskForge is an observable, concurrent job execution engine built with Java 21, Spring Boot 3.3, PostgreSQL (with an embedded H2 fallback mode), and a React 18 TypeScript frontend.
 
-The platform is designed to make distributed systems and concurrency patterns (worker pools, queues, transactions, retries, backpressure, and crash recovery) visible and inspectable in real-time.
+The platform is designed to make distributed-systems and concurrency patterns (worker pools, queues, transactions, retries, backpressure, and crash recovery) visible and inspectable in real time. Runtime execution is single-process: the priority queue, worker fleet, and SSE broadcaster live in one JVM. PostgreSQL stores job state, but there is no cross-instance broker, lease, or event bus. A PostgreSQL advisory lock rejects a second TaskForge JVM before startup recovery scans `RUNNING` jobs; the supported runtime remains one JVM per database.
 
 ```mermaid
 flowchart TD
