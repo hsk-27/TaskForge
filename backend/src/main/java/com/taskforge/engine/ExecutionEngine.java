@@ -241,7 +241,7 @@ public class ExecutionEngine {
                 WorkerContext context = new WorkerContext(workerId);
                 workerContexts.put(workerId, context);
                 WorkerThread thread = new WorkerThread(workerId, context);
-                thread.setPriority(Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1));
+                thread.setPriority(workerThreadPriority());
                 workers.put(workerId, thread);
                 activeWorkerOrder.add(workerId);
                 thread.start();
@@ -361,10 +361,19 @@ public class ExecutionEngine {
         return ecoMode.get();
     }
 
-    public void setEcoMode(boolean enabled) {
+    public synchronized void setEcoMode(boolean enabled) {
         this.ecoMode.set(enabled);
         this.properties.setEcoMode(enabled);
+        int priority = workerThreadPriority();
+        workers.values().forEach(worker -> worker.setPriority(priority));
+        drainingWorkers.values().forEach(worker -> worker.setPriority(priority));
         log.info("Engine Eco-Mode set to: {}", enabled);
+    }
+
+    private int workerThreadPriority() {
+        return ecoMode.get()
+                ? Math.max(Thread.MIN_PRIORITY, Thread.NORM_PRIORITY - 1)
+                : Thread.NORM_PRIORITY;
     }
 
     public boolean isRunning() {
@@ -754,12 +763,12 @@ public class ExecutionEngine {
         List<Job> stalledJobs = jobRepository.findByStatusAndStartedAtBefore(JobStatus.RUNNING, cutoff);
         for (Job job : stalledJobs) {
             try {
-                log.warn("SLA Watchdog detected stalled job [{}]: running since {}", job.getId(), job.getStartedAt());
+                log.warn("Stall watchdog detected job [{}]: running since {}", job.getId(), job.getStartedAt());
                 JobStatus newStatus = recordFailureInternal(
                         job.getId(),
                         null,
                         job.getWorkerId(),
-                        "Execution exceeded SLA timeout (" + timeoutMinutes + "m). Terminated by watchdog.",
+                        "Execution exceeded configured stale-job timeout (" + timeoutMinutes + "m). Terminated by watchdog.",
                         null
                 );
                 if (newStatus != null && newStatus != JobStatus.CANCELLED) {

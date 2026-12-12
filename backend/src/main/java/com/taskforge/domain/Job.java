@@ -124,6 +124,7 @@ public class Job {
         this.workerId = workerId;
         this.attemptCount++;
         this.startedAt = timestamp != null ? timestamp : Instant.now();
+        this.executionDurationMs = null;
         Instant waitStart = this.queuedAt != null ? this.queuedAt : this.createdAt;
         if (this.queueWaitDurationMs == null && waitStart != null) {
             this.queueWaitDurationMs = Math.max(0L, Duration.between(waitStart, this.startedAt).toMillis());
