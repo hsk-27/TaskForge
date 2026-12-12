@@ -22,6 +22,20 @@ public interface JobRepository extends JpaRepository<Job, String>, JpaSpecificat
 
     List<Job> findByStatusIn(List<JobStatus> statuses);
 
+    @Query("SELECT j.id FROM Job j WHERE j.status IN :statuses AND j.id > :cursorId ORDER BY j.id ASC")
+    List<String> findIdsByStatusInAfterId(
+            @Param("statuses") List<JobStatus> statuses,
+            @Param("cursorId") String cursorId,
+            Pageable pageable
+    );
+
+    @Query("SELECT j FROM Job j WHERE j.status IN :statuses AND j.id > :cursorId ORDER BY j.id ASC")
+    List<Job> findJobsByStatusInAfterId(
+            @Param("statuses") List<JobStatus> statuses,
+            @Param("cursorId") String cursorId,
+            Pageable pageable
+    );
+
     Page<Job> findByStatus(JobStatus status, Pageable pageable);
 
     List<Job> findByStatusOrderByPriorityDescCreatedAtAsc(JobStatus status, Pageable pageable);

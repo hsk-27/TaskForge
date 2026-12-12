@@ -300,28 +300,57 @@ public class ExecutionEngine {
     }
 
     public synchronized void updateQueueCapacity(int newCapacity) {
-        newCapacity = Math.max(5, Math.min(1000, newCapacity));
-        properties.setQueueCapacity(newCapacity);
-        queueLock.writeLock().lock();
-        try {
-            JobQueue oldQueue = this.queue;
-            JobQueue newQueue = new JobQueue(newCapacity);
-            QueuedJobItem item;
-            while (newQueue.remainingCapacity() > 0 && (item = oldQueue.pollItem()) != null) {
-                newQueue.offer(item.getJobId(), item.getPriority());
+        final int boundedCapacity = Math.max(5, Math.min(1000, newCapacity));
+        withQueueAdmission(() -> {
+            properties.setQueueCapacity(boundedCapacity);
+            queueLock.writeLock().lock();
+            try {
+                JobQueue oldQueue = this.queue;
+                JobQueue newQueue = new JobQueue(boundedCapacity);
+                QueuedJobItem item;
+                while (newQueue.remainingCapacity() > 0 && (item = oldQueue.pollItem()) != null) {
+                    newQueue.offer(item.getJobId(), item.getPriority());
+                }
+                // Any overflow items remain QUEUED in DB and will be drained as buffer space opens
+                oldQueue.clear();
+                this.queue = newQueue;
+            } finally {
+                queueLock.writeLock().unlock();
             }
-            // Any overflow items remain QUEUED in DB and will be drained as buffer space opens
-            oldQueue.clear();
-            this.queue = newQueue;
-        } finally {
-            queueLock.writeLock().unlock();
-        }
-        log.info("Updated queue capacity to {}", newCapacity);
+            return null;
+        });
+        log.info("Updated queue capacity to {}", boundedCapacity);
     }
 
     public void setPaused(boolean pause) {
-        this.isPaused.set(pause);
+        var lock = maintenanceLock.readLock();
+        lock.lock();
+        try {
+            this.isPaused.set(pause);
+        } finally {
+            lock.unlock();
+        }
         log.info("Engine paused status set to: {}", pause);
+    }
+
+    /**
+     * Pauses scheduled queue maintenance and holds its write lock until
+     * {@link #resumeAfterMaintenance(boolean)} is called.
+     */
+    public boolean pauseForMaintenance() {
+        maintenanceLock.writeLock().lock();
+        boolean wasPaused = isPaused.getAndSet(true);
+        log.info("Engine paused for maintenance");
+        return wasPaused;
+    }
+
+    public void resumeAfterMaintenance(boolean wasPaused) {
+        try {
+            isPaused.set(wasPaused);
+            log.info("Engine maintenance pause ended; paused status restored to: {}", wasPaused);
+        } finally {
+            maintenanceLock.writeLock().unlock();
+        }
     }
 
     public boolean isPaused() {
@@ -711,7 +740,7 @@ public class ExecutionEngine {
 
     public void resetWorkerContexts() {
         for (WorkerContext ctx : workerContexts.values()) {
-            ctx.setIdle();
+            ctx.reset();
         }
     }
 
@@ -752,11 +781,22 @@ public class ExecutionEngine {
 
     @Scheduled(fixedDelay = 500)
     public void processScheduledRetries() {
+        var lock = maintenanceLock.readLock();
+        lock.lock();
+        try {
+            processScheduledRetriesWhileLocked();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void processScheduledRetriesWhileLocked() {
         if (!isRunning.get() || isPaused.get()) return;
 
         List<Job> readyJobs = jobRepository.findReadyRetries(Instant.now());
 
         for (Job job : readyJobs) {
+            if (!isRunning.get() || isPaused.get()) break;
             try {
                 requeueRetryJob(job.getId());
             } catch (Exception ex) {
@@ -767,6 +807,16 @@ public class ExecutionEngine {
 
     @Scheduled(fixedDelay = 1000)
     public void drainPendingDbJobs() {
+        var lock = maintenanceLock.readLock();
+        lock.lock();
+        try {
+            drainPendingDbJobsWhileLocked();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private void drainPendingDbJobsWhileLocked() {
         if (!isRunning.get() || isPaused.get()) return;
         if (queue.remainingCapacity() <= 0) return;
 
@@ -777,11 +827,13 @@ public class ExecutionEngine {
         Set<String> seenIds = new HashSet<>();
 
         while (queue.remainingCapacity() > 0 && pageNum < maxSafetyPages) {
+            if (!isRunning.get() || isPaused.get()) return;
             Pageable page = PageRequest.of(pageNum, pageSize);
             List<Job> queued = jobRepository.findByStatusOrderByPriorityDescCreatedAtAsc(JobStatus.QUEUED, page);
             if (queued.isEmpty()) break;
 
             for (Job candidate : queued) {
+                if (!isRunning.get() || isPaused.get()) return;
                 if (queue.remainingCapacity() <= 0) break;
                 if (!seenIds.add(candidate.getId())) continue;
                 if (queue.contains(candidate.getId())) continue;

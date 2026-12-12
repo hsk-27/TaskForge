@@ -42,6 +42,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -529,6 +530,16 @@ public class JobService {
     }
 
     public JobResponse retryJob(String id) {
+        var lock = ingressLock.readLock();
+        lock.lock();
+        try {
+            return retryJobWithIngressLock(id);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private JobResponse retryJobWithIngressLock(String id) {
         RetryOutcome outcome = transactionTemplate.execute(status -> {
             Job job = jobRepository.findById(id).orElseThrow(() -> new JobNotFoundException(id));
             if (job.getStatus() != JobStatus.FAILED && job.getStatus() != JobStatus.CANCELLED) {
@@ -576,6 +587,16 @@ public class JobService {
     }
 
     public int replayDlq() {
+        var lock = ingressLock.readLock();
+        lock.lock();
+        try {
+            return replayDlqWithIngressLock();
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    private int replayDlqWithIngressLock() {
         ReplayOutcome outcome = transactionTemplate.execute(status -> {
             List<Job> failedJobs = jobRepository.findByStatus(JobStatus.FAILED);
             if (failedJobs.isEmpty()) {
@@ -710,37 +731,55 @@ public class JobService {
         return 0;
     }
 
-    @Transactional
     public int purgeTerminalJobs() {
-        List<Job> terminal = jobRepository.findByStatusIn(List.of(JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED));
-        if (terminal.isEmpty()) return 0;
+        var lock = ingressLock.writeLock();
+        lock.lock();
+        try {
+            Integer purgedCount = transactionTemplate.execute(status -> {
+                List<JobStatus> terminalStatuses = List.of(JobStatus.SUCCEEDED, JobStatus.FAILED, JobStatus.CANCELLED);
+                Set<String> protectedParentIds = collectActiveDagPrerequisites();
+                String cursorId = "";
+                int count = 0;
 
-        // Protect any terminal parent/ancestor still referenced by non-terminal DAG children
-        Set<String> protectedParentIds = collectActiveDagPrerequisites();
-        List<Job> purgeable = protectedParentIds.isEmpty()
-                ? terminal
-                : terminal.stream().filter(j -> !protectedParentIds.contains(j.getId())).toList();
+                while (true) {
+                    List<String> page = jobRepository.findIdsByStatusInAfterId(
+                            terminalStatuses, cursorId, PageRequest.of(0, PURGE_CHUNK_SIZE));
+                    if (page.isEmpty()) break;
 
-        if (purgeable.isEmpty()) return 0;
-
-        for (int i = 0; i < purgeable.size(); i += PURGE_CHUNK_SIZE) {
-            int end = Math.min(i + PURGE_CHUNK_SIZE, purgeable.size());
-            jobRepository.deleteAllInBatch(purgeable.subList(i, end));
+                    cursorId = page.get(page.size() - 1);
+                    List<String> purgeableIds = page.stream()
+                            .filter(id -> !protectedParentIds.contains(id))
+                            .toList();
+                    if (!purgeableIds.isEmpty()) {
+                        jobRepository.deleteAllByIdInBatch(purgeableIds);
+                        count += purgeableIds.size();
+                    }
+                }
+                return count;
+            });
+            return purgedCount != null ? purgedCount : 0;
+        } finally {
+            lock.unlock();
         }
-        return purgeable.size();
     }
 
     private Set<String> collectActiveDagPrerequisites() {
-        List<Job> activeJobs = jobRepository.findByStatusIn(List.of(JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.RETRY_WAIT));
-        if (activeJobs.isEmpty()) {
-            return Set.of();
-        }
+        List<JobStatus> activeStatuses = List.of(JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.RETRY_WAIT);
         Set<String> protectedIds = new HashSet<>();
         Deque<String> queue = new ArrayDeque<>();
-        for (Job active : activeJobs) {
-            String parentId = executionEngine.extractDependsOnJobId(active.getPayload());
-            if (parentId != null && !parentId.isBlank() && protectedIds.add(parentId)) {
-                queue.add(parentId);
+
+        String cursorId = "";
+        while (true) {
+            List<Job> activeJobs = jobRepository.findJobsByStatusInAfterId(
+                    activeStatuses, cursorId, PageRequest.of(0, PURGE_CHUNK_SIZE));
+            if (activeJobs.isEmpty()) break;
+            cursorId = activeJobs.get(activeJobs.size() - 1).getId();
+
+            for (Job active : activeJobs) {
+                String parentId = executionEngine.extractDependsOnJobId(active.getPayload());
+                if (parentId != null && !parentId.isBlank() && protectedIds.add(parentId)) {
+                    queue.add(parentId);
+                }
             }
         }
         while (!queue.isEmpty()) {
@@ -756,13 +795,83 @@ public class JobService {
     }
 
     public void clearAllData() {
-        log.warn("Clearing all demo data from database and in-memory queue");
-        transactionTemplate.executeWithoutResult(status -> {
-            attemptRepository.deleteAllInBatch();
-            eventRepository.deleteAllInBatch();
-            jobRepository.deleteAllInBatch();
-        });
-        executionEngine.clearQueue();
-        executionEngine.resetWorkerContexts();
+        var lock = ingressLock.writeLock();
+        lock.lock();
+        boolean wasPaused = false;
+        boolean maintenancePauseHeld = false;
+        try {
+            log.warn("Cancelling active work before clearing all demo data");
+            wasPaused = executionEngine.pauseForMaintenance();
+            maintenancePauseHeld = true;
+
+            List<String> activeJobIds = transactionTemplate.execute(status -> {
+                List<Job> activeJobs = jobRepository.findByStatusIn(
+                        List.of(JobStatus.QUEUED, JobStatus.RUNNING, JobStatus.RETRY_WAIT));
+                if (activeJobs.isEmpty()) {
+                    return List.<String>of();
+                }
+
+                Instant now = Instant.now();
+                List<String> ids = new ArrayList<>(activeJobs.size());
+                for (Job job : activeJobs) {
+                    job.markCancelled("Cancelled because TaskForge workspace data was cleared");
+                    ids.add(job.getId());
+                }
+                jobRepository.saveAll(activeJobs);
+                jobRepository.flush();
+                for (Job job : activeJobs) {
+                    eventPublisher.publishEvent(job, "JOB_CANCELLED",
+                            "Cancelled because TaskForge workspace data was cleared at " + now);
+                }
+                return ids;
+            });
+
+            List<String> idsToStop = activeJobIds != null ? activeJobIds : List.of();
+            executionEngine.clearQueue();
+            for (String id : idsToStop) {
+                executionEngine.removeFromQueue(id);
+                executionEngine.interruptJobIfRunning(id);
+            }
+
+            long timeoutNanos = Duration.ofSeconds(Math.max(1, engineProperties.getDrainTimeoutSeconds())).toNanos();
+            long deadline = System.nanoTime() + timeoutNanos;
+            while (true) {
+                List<JobAttempt> runningAttempts = attemptRepository.findByOutcome("RUNNING");
+                for (JobAttempt attempt : runningAttempts) {
+                    executionEngine.interruptJobIfRunning(attempt.getJobId());
+                }
+
+                if (executionEngine.getActiveWorkerCount() == 0 && runningAttempts.isEmpty()) {
+                    break;
+                }
+                if (System.nanoTime() >= deadline) {
+                    throw new IllegalStateException(
+                            "Timed out waiting for active job handlers to stop. Job and audit rows were retained.");
+                }
+                try {
+                    Thread.sleep(10L);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(
+                            "Interrupted while waiting for active job handlers to stop. Job and audit rows were retained.", ex);
+                }
+            }
+
+            executionEngine.clearQueue();
+            transactionTemplate.executeWithoutResult(status -> {
+                attemptRepository.deleteAllInBatch();
+                eventRepository.deleteAllInBatch();
+                jobRepository.deleteAllInBatch();
+            });
+            executionEngine.resetWorkerContexts();
+        } finally {
+            try {
+                if (maintenancePauseHeld) {
+                    executionEngine.resumeAfterMaintenance(wasPaused);
+                }
+            } finally {
+                lock.unlock();
+            }
+        }
     }
 }

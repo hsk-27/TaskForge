@@ -63,6 +63,13 @@ public class WorkerContext {
         this.currentStage = "";
     }
 
+    public void reset() {
+        setIdle();
+        totalProcessed.set(0);
+        totalFailed.set(0);
+        totalExecutionTimeMs.set(0);
+    }
+
     public String getWorkerId() {
         return workerId;
     }
