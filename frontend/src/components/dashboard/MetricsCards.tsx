@@ -17,18 +17,18 @@ interface MetricsCardsProps {
 export const MetricsCards: React.FC<MetricsCardsProps> = ({ metrics, status }) => {
   const cards = [
     {
-      label: 'Total Processed',
+      label: 'Total Jobs',
       value: metrics?.totalJobs ?? 0,
       icon: Layers,
       color: 'text-zinc-400',
-      sub: `${metrics?.queuedJobs ?? 0} queued · ${metrics?.runningJobs ?? 0} active`,
+      sub: `${metrics?.queuedJobs ?? 0} queued · ${metrics?.runningJobs ?? 0} running · ${metrics?.retryWaitJobs ?? 0} retrying`,
     },
     {
       label: 'Succeeded',
       value: metrics?.succeededJobs ?? 0,
       icon: CheckCircle2,
       color: 'text-emerald-400',
-      sub: `${metrics?.successRatePercent ?? 0}% success SLA`,
+      sub: `${metrics?.successRatePercent ?? 0}% of completed jobs`,
     },
     {
       label: 'Failed (Permanent)',
@@ -45,11 +45,11 @@ export const MetricsCards: React.FC<MetricsCardsProps> = ({ metrics, status }) =
       sub: `${status?.activeWorkers ? Math.round((status.activeWorkers / (status.workerCount || 1)) * 100) : 0}% fleet load`,
     },
     {
-      label: 'Avg Execution Time',
+      label: 'Avg Successful Attempt',
       value: `${metrics?.averageExecutionDurationMs ?? 0} ms`,
       icon: Clock,
       color: 'text-sky-400',
-      sub: `Queue latency: ${metrics?.averageQueueWaitDurationMs ?? 0} ms`,
+      sub: `Avg first queue wait: ${metrics?.averageQueueWaitDurationMs ?? 0} ms`,
     },
     {
       label: 'Throughput',

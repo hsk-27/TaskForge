@@ -278,7 +278,7 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
                 <th className="p-3">Status</th>
                 <th className="p-3">Attempts</th>
                 <th className="p-3">Worker Node</th>
-                <th className="p-3">Wait / Exec Duration</th>
+                <th className="p-3">Initial Wait / Latest Attempt</th>
                 <th className="p-3">Submitted At</th>
                 <th className="p-3 text-right">Actions</th>
               </tr>
@@ -287,13 +287,13 @@ export const JobsExplorerView: React.FC<JobsExplorerViewProps> = ({
               {loading && !jobsData ? (
                 <tr>
                   <td colSpan={9} className="p-8 text-center text-zinc-500 text-xs">
-                    Ingesting records from cluster database...
+                    Loading job records from the database...
                   </td>
                 </tr>
               ) : !jobsData || jobsData.content.length === 0 ? (
                 <tr>
                   <td colSpan={9} className="p-10 text-center text-zinc-500 text-xs">
-                    No tasks found matching the active cluster filters.
+                    No tasks found matching the current filters.
                   </td>
                 </tr>
               ) : (

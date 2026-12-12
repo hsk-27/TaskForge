@@ -34,7 +34,7 @@ export const ThroughputChart: React.FC<ThroughputChartProps> = ({ metrics }) => 
       {/* State Distribution */}
       <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm">
         <div className="flex items-center justify-between mb-3 border-b border-white/[0.08] pb-2.5">
-          <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Status SLA Distribution</span>
+          <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Job Status Distribution</span>
           <span className="text-[10px] text-zinc-500 font-mono">Real-time Volume</span>
         </div>
 

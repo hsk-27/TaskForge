@@ -6,11 +6,11 @@ import { EngineMetrics, EngineStatus } from '../types';
 describe('MetricsCards', () => {
   it('renders default zero states when metrics and status are null', () => {
     render(<MetricsCards metrics={null} status={null} />);
-    expect(screen.getByText('Total Processed')).toBeInTheDocument();
+    expect(screen.getByText('Total Jobs')).toBeInTheDocument();
     expect(screen.getByText('Succeeded')).toBeInTheDocument();
     expect(screen.getByText('Failed (Permanent)')).toBeInTheDocument();
     expect(screen.getByText('Worker Pool')).toBeInTheDocument();
-    expect(screen.getByText('Avg Execution Time')).toBeInTheDocument();
+    expect(screen.getByText('Avg Successful Attempt')).toBeInTheDocument();
     expect(screen.getByText('Throughput')).toBeInTheDocument();
   });
 

@@ -71,7 +71,7 @@ describe('Frontend Stabilisation Regression Tests', () => {
     vi.clearAllMocks();
   });
 
-  it('DashboardView reflects SSE stream connectivity and SLA badges accurately', () => {
+  it('DashboardView reflects SSE connectivity and engine state accurately', () => {
     const { rerender } = render(
       <DashboardView
         metrics={baseMetrics}
@@ -83,7 +83,7 @@ describe('Frontend Stabilisation Regression Tests', () => {
         onOpenBatchModal={vi.fn()}
       />
     );
-    expect(screen.getByText('SLA NORMAL')).toBeDefined();
+    expect(screen.getByText('ENGINE RUNNING')).toBeDefined();
     expect(screen.getByText('STREAM OFFLINE')).toBeDefined();
 
     rerender(

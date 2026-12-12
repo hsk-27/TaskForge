@@ -51,7 +51,7 @@ class JobQueueTest {
     }
 
     @Test
-    void testPriorityPreemptionAndTieBreaking() {
+    void testPriorityOrderingAndTieBreaking() {
         JobQueue queue = new JobQueue(5);
         queue.offer("low-1", 0);
         queue.offer("low-2", 0);

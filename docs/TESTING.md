@@ -41,7 +41,7 @@ All backend tests are located under `backend/src/test/java/com/taskforge/`:
 ### 2. `JobQueueTest.java` (Bounded Queue & Backpressure)
 - **Purpose:** Verifies bounded capacity semantics, priority ordering, deduplication, and thread-safe queue behavior.
 - **Key Assertions:**
-  - Standard FIFO ordering and priority preemption with FIFO tie-breaking.
+  - Priority ordering with FIFO tie-breaking; queued work does not preempt an already running job.
   - Non-blocking `offer()` returns `false` when capacity is reached.
   - Timeout `poll(Duration)` returns queued items cleanly and `pollItem()` preserves priority.
   - Concurrent `offer`/`pollItem`/`remove`/`clear` preserves bounds without negative size.

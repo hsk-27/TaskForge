@@ -17,10 +17,10 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
   const tabs = [
-    { id: 'dashboard' as TabType, label: 'Cluster Overview', icon: LayoutDashboard },
+    { id: 'dashboard' as TabType, label: 'Engine Overview', icon: LayoutDashboard },
     { id: 'jobs' as TabType, label: 'Job Queues & DLQ', icon: ListOrdered },
     { id: 'workers' as TabType, label: 'Worker Fleet', icon: Cpu },
-    { id: 'laboratory' as TabType, label: 'Chaos & SLA Lab', icon: FlaskConical },
+    { id: 'laboratory' as TabType, label: 'Failure & Recovery Lab', icon: FlaskConical },
     { id: 'benchmark' as TabType, label: 'Throughput Benchmarks', icon: BarChart3 },
   ];
 
@@ -73,23 +73,23 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, onSelectTab }) => {
         })}
       </nav>
 
-      {/* Cluster Invariants & SLA Status */}
+      {/* Engine Behaviors */}
       <div className="mt-auto border-t border-white/[0.08] pt-3 px-2 text-[11px] space-y-2">
         <div className="flex items-center gap-1.5 text-zinc-300 font-medium">
           <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Cluster SLA Invariants</span>
+          <span>Execution Behaviors</span>
         </div>
         <div className="space-y-1 font-mono text-[10px] text-zinc-400">
           <div className="flex items-center justify-between">
-            <span>Concurrency Guard:</span>
-            <span className="text-zinc-300 font-semibold">2-Phase Tx</span>
+            <span>DB Transactions:</span>
+            <span className="text-zinc-300 font-semibold">Short Scope</span>
           </div>
           <div className="flex items-center justify-between">
-            <span>Buffer Backpressure:</span>
-            <span className="text-zinc-300 font-semibold">HTTP 429</span>
+            <span>Queue Buffer:</span>
+            <span className="text-zinc-300 font-semibold">Bounded</span>
           </div>
           <div className="flex items-center justify-between">
-            <span>DAG Abort Cascade:</span>
+          <span>DAG Failure:</span>
             <span className="text-emerald-400 font-semibold">Recursive</span>
           </div>
           <div className="flex items-center justify-between">

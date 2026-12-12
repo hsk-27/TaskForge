@@ -92,26 +92,32 @@ export const DashboardView: React.FC<DashboardViewProps> = ({
   };
 
   const failedJobsCount = metrics?.failedJobs ?? 0;
-  const slaBadgeClass = status?.isPaused
+  const engineBadgeClass = !status
+    ? 'bg-zinc-500/10 text-zinc-400 border-zinc-500/20'
+    : status.isPaused
     ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
-    : failedJobsCount > 0
+    : !status.isRunning || failedJobsCount > 0
       ? 'bg-rose-500/10 text-rose-400 border-rose-500/20'
       : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20';
-  const slaLabel = status?.isPaused
-    ? 'ENGINE PAUSED'
-    : failedJobsCount > 0
-      ? `DLQ ALERT (${failedJobsCount})`
-      : 'SLA NORMAL';
+  const engineLabel = !status
+    ? 'STATUS UNKNOWN'
+    : status.isPaused
+      ? 'ENGINE PAUSED'
+      : !status.isRunning
+        ? 'ENGINE STOPPED'
+        : failedJobsCount > 0
+          ? `DLQ ALERT (${failedJobsCount})`
+          : 'ENGINE RUNNING';
 
   return (
     <div className="space-y-4 font-sans">
-      {/* Cluster Control & Dispatch Bar */}
+      {/* Engine Control & Dispatch Bar */}
       <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2.5">
-            <h2 className="text-sm font-semibold text-zinc-100">Cluster Operations Console</h2>
-            <span className={`text-[10px] font-mono font-medium border px-2 py-0.5 rounded ${slaBadgeClass}`}>
-              {slaLabel}
+            <h2 className="text-sm font-semibold text-zinc-100">Engine Operations Console</h2>
+            <span className={`text-[10px] font-mono font-medium border px-2 py-0.5 rounded ${engineBadgeClass}`}>
+              {engineLabel}
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-1">

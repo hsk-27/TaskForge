@@ -126,7 +126,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
       <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-semibold text-zinc-100">Chaos &amp; SLA Resilience Lab</h2>
+            <h2 className="text-sm font-semibold text-zinc-100">Failure &amp; Recovery Lab</h2>
             <span className="text-[10px] font-mono font-medium bg-rose-500/10 text-rose-400 border border-rose-500/20 px-2 py-0.5 rounded">
               Resilience Validation
             </span>
@@ -272,7 +272,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <div className="lg:col-span-2 p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm">
           <div className="flex items-center justify-between mb-3 border-b border-white/[0.08] pb-2.5">
-            <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Cluster Ingress &amp; Capacity Tuning</span>
+            <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Engine Ingress &amp; Capacity Tuning</span>
             <span className="text-[10px] text-zinc-500 font-mono">Dynamic Node Config</span>
           </div>
 
@@ -331,7 +331,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
                 type="submit"
                 className="px-4 py-2 bg-indigo-600 hover:bg-indigo-500 text-white font-medium text-xs rounded-md transition-colors shadow-sm"
               >
-                Apply Cluster Settings
+                Apply Engine Settings
               </button>
             </div>
           </form>
@@ -341,7 +341,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
         <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3 border-b border-white/[0.08] pb-2.5">
-              <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Cluster Emergency Override</span>
+              <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Workspace Maintenance</span>
               <span className="text-[10px] text-zinc-500 font-mono">Manual Gate</span>
             </div>
 
@@ -354,7 +354,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
                     : 'bg-zinc-900 text-zinc-200 border-white/[0.08] hover:bg-zinc-800'
                 }`}
               >
-                {status?.isPaused ? 'Resume Ingestion' : 'Pause Ingestion'}
+                {status?.isPaused ? 'Resume Processing' : 'Pause Processing'}
               </button>
             </div>
           </div>
@@ -368,7 +368,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
               }}
               className="w-full py-2 px-3 bg-zinc-900 hover:bg-rose-950/40 text-zinc-400 hover:text-rose-300 border border-white/[0.08] hover:border-rose-500/30 text-xs font-medium rounded-md transition-colors shadow-sm"
             >
-              Reset Cluster Database &amp; Queue
+              Clear Database &amp; Queue
             </button>
           </div>
         </div>

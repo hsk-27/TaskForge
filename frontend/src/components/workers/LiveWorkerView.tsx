@@ -26,7 +26,7 @@ export const LiveWorkerView: React.FC<LiveWorkerViewProps> = ({ status, onScaleW
             </span>
             <span className="text-[10px] font-mono font-medium bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 px-2 py-0.5 rounded flex items-center gap-1">
               <ShieldCheck className="w-3 h-3" />
-              SLA Watchdog Active
+              Stall Watchdog Active
             </span>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
@@ -97,7 +97,7 @@ export const LiveWorkerView: React.FC<LiveWorkerViewProps> = ({ status, onScaleW
                 style={{ width: `${Math.min(100, (queueSize / queueCap) * 100)}%` }}
               />
             </div>
-            <span className="text-[11px] text-zinc-400 mt-1 block">Bounded FIFO preemption</span>
+            <span className="text-[11px] text-zinc-400 mt-1 block">Priority ordering · FIFO ties</span>
           </div>
 
           {/* Step 3: Workers */}

@@ -45,7 +45,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <header className="h-14 border-b border-white/[0.08] bg-[#0d0e11] px-4 flex items-center justify-between sticky top-0 z-30 font-sans select-none">
-      {/* Enterprise Organization & Cluster Switcher */}
+      {/* TaskForge Operations Header */}
       <div className="flex items-center gap-3">
         <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-500/20 to-indigo-600/10 border border-indigo-500/30 flex items-center justify-center text-indigo-400 font-semibold text-xs tracking-wider shadow-inner">
           TF
@@ -55,18 +55,12 @@ export const Header: React.FC<HeaderProps> = ({
             <h1 className="text-sm font-semibold text-zinc-100 tracking-tight">
               TaskForge
             </h1>
-            <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-              PROD
-            </span>
-            <span className="text-[11px] text-zinc-500 hidden md:inline">
-              /
-            </span>
-            <span className="text-[11px] text-zinc-400 font-mono hidden md:inline">
-              cluster-us-east-1a
+            <span className="text-[10px] font-mono font-medium px-2 py-0.5 rounded bg-indigo-500/10 text-indigo-300 border border-indigo-500/20">
+              OPERATIONS
             </span>
           </div>
           <p className="text-[11px] text-zinc-500 hidden sm:block">
-            Distributed Task Orchestration &amp; Reliable Workflows
+            Job Execution &amp; Recovery Console
           </p>
         </div>
       </div>
@@ -119,7 +113,7 @@ export const Header: React.FC<HeaderProps> = ({
               ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
               : 'bg-zinc-900 text-zinc-500 border-white/[0.06]'
           }`}
-          title={sseConnected ? 'Connected to cluster event telemetry' : 'Event telemetry stream offline'}
+          title={sseConnected ? 'Connected to engine event telemetry' : 'Event telemetry stream offline'}
         >
           <span className={`w-1.5 h-1.5 rounded-full ${sseConnected ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.5)]' : 'bg-zinc-600'}`} />
           <span className="text-[11px] font-mono">{sseConnected ? 'STREAM ACTIVE' : 'DISCONNECTED'}</span>
@@ -155,7 +149,7 @@ export const Header: React.FC<HeaderProps> = ({
           </button>
         )}
 
-        {/* Pause/Resume Cluster Processing */}
+        {/* Pause/Resume Engine Processing */}
         <button
           onClick={onTogglePause}
           disabled={!isRunning}
@@ -164,10 +158,10 @@ export const Header: React.FC<HeaderProps> = ({
               ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 hover:bg-amber-500/20'
               : 'bg-zinc-900 hover:bg-zinc-800 text-zinc-300 border-white/[0.08] hover:border-white/[0.15]'
           }`}
-          title={isPaused ? 'Resume worker queue ingestion' : 'Pause worker queue ingestion'}
+          title={isPaused ? 'Resume job processing' : 'Pause job processing'}
         >
           {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-          <span>{isPaused ? 'Resume Ingestion' : 'Pause Engine'}</span>
+          <span>{isPaused ? 'Resume Processing' : 'Pause Engine'}</span>
         </button>
 
         {/* Clear Data / Reset */}
@@ -178,7 +172,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Purge all jobs from database and clear queue"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Reset Cluster</span>
+            <span className="hidden sm:inline">Clear Workspace</span>
           </button>
         )}
       </div>

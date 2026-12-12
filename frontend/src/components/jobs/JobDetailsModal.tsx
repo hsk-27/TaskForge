@@ -93,7 +93,7 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
   const queueWaitMs = job.queueWaitDurationMs ?? 0;
   const executionMs = job.executionDurationMs ?? 0;
   const totalDurationMs = queueWaitMs + executionMs;
-  const queuePercent = totalDurationMs > 0 ? Math.max(4, Math.round((queueWaitMs / totalDurationMs) * 100)) : 0;
+  const queuePercent = totalDurationMs > 0 ? Math.round((queueWaitMs / totalDurationMs) * 100) : 0;
   const execPercent = totalDurationMs > 0 ? 100 - queuePercent : 0;
 
   return (
@@ -164,11 +164,11 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
               <span className="text-zinc-200 font-mono text-[11px]">{job.workerId || 'None'}</span>
             </div>
             <div>
-              <span className="text-[11px] text-zinc-500 block">Queue Ingress Latency</span>
+              <span className="text-[11px] text-zinc-500 block">Initial Queue Wait</span>
               <span className="text-amber-400 font-mono font-medium">{job.queueWaitDurationMs ?? 0} ms</span>
             </div>
             <div>
-              <span className="text-[11px] text-zinc-500 block">Execution Duration</span>
+              <span className="text-[11px] text-zinc-500 block">Latest Attempt Duration</span>
               <span className="text-emerald-400 font-mono font-medium">{job.executionDurationMs ?? 0} ms</span>
             </div>
             <div>
@@ -183,7 +183,7 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
             </div>
             {job.idempotencyKey && (
               <div className="col-span-2 md:col-span-4 pt-1 border-t border-white/[0.05]">
-                <span className="text-[11px] text-zinc-500 block">Distributed Idempotency Key</span>
+                <span className="text-[11px] text-zinc-500 block">Database Deduplication Key</span>
                 <span className="text-emerald-400 font-mono text-[11px] font-medium">{job.idempotencyKey}</span>
               </div>
             )}
@@ -195,10 +195,10 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
               <div className="flex items-center justify-between mb-2">
                 <span className="text-xs font-semibold text-zinc-300 flex items-center gap-1.5">
                   <Clock className="w-3.5 h-3.5 text-zinc-400" />
-                  Execution Latency Breakdown
+                  Queue Wait + Latest Attempt
                 </span>
                 <span className="text-[11px] font-mono text-zinc-400">
-                  Total: <strong className="text-zinc-200">{totalDurationMs} ms</strong>
+                  Measured: <strong className="text-zinc-200">{totalDurationMs} ms</strong>
                 </span>
               </div>
               <div className="h-3 w-full bg-[#08090a] rounded-full overflow-hidden flex border border-white/[0.05]">
@@ -210,7 +210,7 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
                 <div
                   style={{ width: `${execPercent}%` }}
                   className="bg-emerald-500/80 hover:bg-emerald-500 transition-all cursor-pointer"
-                  title={`Worker Execution: ${executionMs} ms (${execPercent}%)`}
+                  title={`Latest Attempt: ${executionMs} ms (${execPercent}%)`}
                 />
               </div>
               <div className="flex items-center justify-between text-[10px] text-zinc-400 font-mono mt-1.5">
@@ -220,7 +220,7 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
                 </span>
                 <span className="flex items-center gap-1.5">
                   <span className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />
-                  Worker Execution: {executionMs} ms ({execPercent}%)
+                  Latest Attempt: {executionMs} ms ({execPercent}%)
                 </span>
               </div>
             </div>
@@ -327,7 +327,7 @@ export const JobDetailsModal: React.FC<JobDetailsModalProps> = ({
             </div>
 
             {loading ? (
-              <div className="py-4 text-center text-zinc-500">Querying attempt records from cluster DB...</div>
+              <div className="py-4 text-center text-zinc-500">Loading attempt records from the database...</div>
             ) : attempts.length === 0 ? (
               <div className="py-4 text-center text-zinc-500">No attempts recorded yet.</div>
             ) : (

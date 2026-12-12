@@ -11,7 +11,7 @@ export const RecentEventsFeed: React.FC<RecentEventsFeedProps> = ({ events, sseC
     <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm font-sans">
       <div className="flex items-center justify-between mb-3 border-b border-white/[0.08] pb-2.5">
         <div className="flex items-center gap-2">
-          <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Cluster Event Telemetry</span>
+          <span className="text-[11px] font-medium text-zinc-300 uppercase tracking-wider">Engine Event Telemetry</span>
           <span className="text-[10px] text-zinc-500 font-mono">SSE Stream</span>
         </div>
         <div className={`flex items-center gap-1.5 text-xs font-medium ${sseConnected ? 'text-emerald-400' : 'text-zinc-500'}`}>
