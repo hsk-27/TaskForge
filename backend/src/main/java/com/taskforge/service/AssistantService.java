@@ -28,11 +28,11 @@ import java.util.Map;
  * Intelligent domain assistant for TaskForge.
  *
  * Provides tailored responses, real-time diagnostic introspection, and one-click
- * cluster actions for four distinct operational personas:
+ * engine actions for four distinct operational personas:
  * 1. SRE (Incident Triage, Root Cause Analysis & Dead Letter Queue diagnostics)
- * 2. OPERATOR (DevOps, Cluster Health, Metrics, and Maintenance Actions)
+ * 2. OPERATOR (Engine Health, Metrics, and Maintenance Actions)
  * 3. DEVELOPER (REST API specs, JSON payloads, Concurrency Internals)
- * 4. AUDITOR (SLA Compliance, ACID Transaction Guarantees & Lock Audits)
+ * 4. AUDITOR (Operational History, Transaction Boundaries & Concurrency Audits)
  */
 @Service
 public class AssistantService {
@@ -114,6 +114,7 @@ public class AssistantService {
         snapshot.put("averageQueueWaitDurationMs", metrics.averageQueueWaitDurationMs());
         snapshot.put("throughputPerMinute", metrics.throughputPerMinute());
         snapshot.put("isPaused", isPaused);
+        snapshot.put("isRunning", executionEngine.isRunning());
         return snapshot;
     }
 
@@ -163,7 +164,7 @@ public class AssistantService {
             case "REPLAY_DLQ" -> {
                 int count = jobService.replayDlq();
                 reply.append("### Action Executed: Dead Letter Queue (DLQ) Replay\n\n")
-                        .append("Replayed ").append(count).append(" failed jobs back into the queue with reset attempt counters.");
+                        .append("Replayed ").append(count).append(" failed jobs back into the queue. Existing attempt history and counters are retained.");
             }
             case "CANCEL_PENDING" -> {
                 int count = jobService.cancelAllPending();
@@ -243,7 +244,7 @@ public class AssistantService {
             reply.append("### Architecture Diagnostic: Producer-Consumer Architecture\n\n")
                     .append("**System Design Specification:**\n\n")
                     .append("- **Producers:** Ingesting services submitting via REST API (`POST /api/v1/jobs`). They persist task records and offer IDs to the execution buffer.\n")
-                    .append("- **Bounded Buffer (`JobQueue.java`):** Guards a `PriorityQueue<QueuedJobItem>` and `HashSet<String>` deduplication index with a single `ReentrantLock` + `Condition` to enforce strict upper bound capacity and backpressure (HTTP 429) without Out-Of-Memory crashes.\n")
+                    .append("- **Bounded Buffer (`JobQueue.java`):** Guards a `PriorityQueue<QueuedJobItem>` and `HashSet<String>` deduplication index with a single `ReentrantLock` + `Condition` to bound in-memory queue capacity. Batch overflow remains in the database for later draining.\n")
                     .append("- **Consumers:** A pool of dedicated OS worker threads (`taskforge-worker-0..N`) execute an infinite loop in `WorkerThread.run()`, pulling tasks and dispatching them to workload handlers.\n\n")
                     .append("**Engineering Invariant:** Priority ordering is O(log N) heap insertion, while membership deduplication is O(1) via the lock-guarded `HashSet`.");
         } else if (msg.contains("two phase") || msg.contains("transaction") || msg.contains("starvation") || msg.contains("hikaricp")) {
@@ -267,7 +268,7 @@ public class AssistantService {
                     .append("**Operational Advantages:**\n\n")
                     .append("1. **Over Polling:** Short polling sends HTTP GET requests every second, wasting server bandwidth and triggering redundant DB queries.\n")
                     .append("2. **Over WebSockets:** WebSockets require a protocol upgrade to a custom bidirectional TCP connection. A monitoring dashboard is strictly **server-to-client telemetry**.\n")
-                    .append("3. **SSE Advantage:** Operates over standard HTTP (`text/event-stream`), traverses corporate proxies/firewalls effortlessly, and native browser `EventSource` automatically reconnects upon disconnection.");
+                    .append("3. **SSE Advantage:** Operates over standard HTTP (`text/event-stream`); browser `EventSource` reconnects after disconnection, subject to network and server configuration.");
         } else if (msg.contains("recovery") || msg.contains("crash") || msg.contains("reboot") || msg.contains("restart")) {
             reply.append("### Fault Recovery: Startup Crash Recovery\n\n")
                     .append("**Abrupt Process Failure Reconciliation:**\n\n")
@@ -275,11 +276,11 @@ public class AssistantService {
                     .append("- It scans `jobs` for records left stranded in `RUNNING` status from the previous crash.\n")
                     .append("- It marks the interrupted attempt as `INTERRUPTED` in `job_attempts`, writes the timestamp, and reschedules the job for retry if attempts remain, or fails it gracefully.");
         } else if (msg.contains("idempotency") || msg.contains("deduplication") || msg.contains("duplicate")) {
-            reply.append("### Distributed Idempotency & Deduplication Engine\n\n")
-                    .append("**Exactly-Once Ingestion Invariants:**\n\n")
+            reply.append("### Database-Enforced Submission Deduplication\n\n")
+                    .append("**Idempotency-Key Behavior:**\n\n")
                     .append("- Tasks may declare a unique `idempotencyKey`.\n")
                     .append("- If a client re-submits due to network timeout, TaskForge resolves the key via `idx_jobs_idempotency_key`.\n")
-                    .append("- Duplicate execution is prevented, a `JOB_DEDUPLICATED` event is emitted, and the existing job is returned.");
+                    .append("- A duplicate request creates no second job row, emits a `JOB_DEDUPLICATED` event, and returns the existing job. Crash recovery may execute that job's handler again.");
         } else if (msg.contains("dag") || msg.contains("pipeline") || msg.contains("cascade") || msg.contains("dependency")) {
             reply.append("### Directed Acyclic Graph (DAG) Pipeline Orchestration\n\n")
                     .append("**Sequential & Dependency Orchestration Invariants:**\n\n")
@@ -290,8 +291,8 @@ public class AssistantService {
                     .append("5. **Lineage Endpoint:** Query `GET /api/v1/jobs/{id}/dag` for parent, children, and step index.");
         } else {
             reply.append("### TaskForge SRE & Reliability Copilot (Incident Triage Mode)\n\n")
-                    .append("Ready to triage incidents, analyze DLQ root causes, and audit cluster fault tolerance.\n\n")
-                    .append("**Cluster Telemetry:**\n")
+                    .append("Ready to triage incidents, analyze DLQ root causes, and review this engine's recovery behavior.\n\n")
+                    .append("**Engine Telemetry:**\n")
                     .append("- Active Worker Threads: **").append(snapshot.get("activeWorkers")).append("/").append(snapshot.get("totalWorkers")).append("**\n")
                     .append("- Queue Utilization: **").append(snapshot.get("queueSize")).append("/").append(snapshot.get("queueCapacity")).append("**\n")
                     .append("- Total Succeeded: **").append(snapshot.get("succeededJobs")).append("** | Dead Letter Queue: **").append(snapshot.get("failedJobs")).append("**\n\n")
@@ -299,14 +300,14 @@ public class AssistantService {
                     .append("1. *\"Analyze producer-consumer backpressure invariants\"*\n")
                     .append("2. *\"Audit two-phase transaction boundaries and connection pool safety\"*\n")
                     .append("3. *\"Inspect exponential backoff retry jitter formula\"*\n")
-                    .append("4. *\"Verify startup crash recovery and interrupted job guarantees\"*");
+                    .append("4. *\"Review startup recovery and at-least-once execution behavior\"*");
         }
 
         return new ChatResponse(reply.toString(), requestedPersona, actions, snapshot, Instant.now());
     }
 
     // -------------------------------------------------------------
-    // PERSONA 2: OPERATOR (DevOps, Cluster Health & Actions)
+    // PERSONA 2: OPERATOR (Engine Health & Actions)
     // -------------------------------------------------------------
     private ChatResponse handleOperatorQuery(String msg, Map<String, Object> snapshot) {
         StringBuilder reply = new StringBuilder();
@@ -319,16 +320,17 @@ public class AssistantService {
         long failedJobs = (long) snapshot.get("failedJobs");
         long queuedJobs = (long) snapshot.get("queuedJobs");
         boolean isPaused = (boolean) snapshot.get("isPaused");
+        boolean isRunning = (boolean) snapshot.get("isRunning");
 
         if (msg.contains("health") || msg.contains("status") || msg.contains("load") || msg.contains("metrics")) {
-            reply.append("### Cluster Telemetry & Health Audit\n\n")
-                    .append("- **Engine State:** ").append(isPaused ? "⏸️ **PAUSED**" : "🟢 **ACTIVE (HEALTHY)**").append("\n")
+            reply.append("### Engine Status & Metrics\n\n")
+                    .append("- **Engine State:** ").append(isPaused ? "⏸️ **PAUSED**" : isRunning ? "🟢 **RUNNING**" : "🔴 **STOPPED**").append("\n")
                     .append("- **Worker Pool Utilization:** `").append(activeWorkers).append("/").append(totalWorkers).append("` threads busy (")
                     .append(totalWorkers > 0 ? (activeWorkers * 100 / totalWorkers) : 0).append("%)\n")
                     .append("- **Execution Buffer Fill:** `").append(queueSize).append("/").append(queueCapacity).append("` slots (")
                     .append(queueCapacity > 0 ? (queueSize * 100 / queueCapacity) : 0).append("%)\n")
-                    .append("- **SLA Success Rate:** `").append(snapshot.get("successRatePercent")).append("%` | **Throughput:** `")
-                    .append(snapshot.get("throughputPerMinute")).append(" jobs/min` | **Avg Exec Latency:** `")
+                    .append("- **Success Rate:** `").append(snapshot.get("successRatePercent")).append("%` | **Throughput:** `")
+                    .append(snapshot.get("throughputPerMinute")).append(" jobs/min` | **Avg Successful Attempt:** `")
                     .append(snapshot.get("averageExecutionDurationMs")).append(" ms`\n")
                     .append("- **Pending Queue Backlog:** ").append(queuedJobs).append(" tasks\n")
                     .append("- **Dead Letter Queue (DLQ):** ").append(failedJobs).append(" tasks permanently failed\n\n");
@@ -345,7 +347,7 @@ public class AssistantService {
             reply.append("### Dead Letter Queue (DLQ) Diagnostic Report\n\n");
             List<Object[]> topReasons = jobRepository.getTopFailureReasons(PageRequest.of(0, 3));
             if (topReasons.isEmpty()) {
-                reply.append("✅ **Clean Health:** Zero tasks in Dead Letter Queue. All attempts succeeded.");
+                reply.append("✅ No permanently failed jobs are currently in the Dead Letter Queue.");
             } else {
                 reply.append("Found **").append(failedJobs).append("** failed tasks. Top root causes recorded:\n\n");
                 for (Object[] r : topReasons) {
@@ -356,13 +358,13 @@ public class AssistantService {
                 actions.add(new ChatAction("PURGE_TERMINAL", "Purge Terminal", "Clear failed and finished jobs", "/api/v1/jobs/bulk/terminal", "DELETE"));
             }
         } else {
-            reply.append("### TaskForge Cluster Operations Console\n\n")
-                    .append("Ready to manage cluster concurrency, queue backpressure, and DLQ remediation.\n\n")
+            reply.append("### TaskForge Engine Operations Console\n\n")
+                    .append("Ready to manage worker concurrency, queue backpressure, and DLQ remediation.\n\n")
                     .append("- **Active Workers:** ").append(activeWorkers).append("/").append(totalWorkers).append("\n")
                     .append("- **Queue Fill:** ").append(queueSize).append("/").append(queueCapacity).append("\n")
                     .append("- **Dead Letter Queue:** ").append(failedJobs).append(" jobs\n\n")
                     .append("**Operator Commands:**\n")
-                    .append("- *\"Show cluster health\"*\n")
+                    .append("- *\"Show engine status\"*\n")
                     .append("- *\"Show DLQ errors\"*\n")
                     .append("- *\"Replay DLQ\"*\n")
                     .append("- *\"Cancel pending jobs\"*\n")
@@ -431,7 +433,7 @@ public class AssistantService {
                     .append("}\n")
                     .append("```");
         } else if (msg.contains("idempotency") || msg.contains("deduplication") || msg.contains("duplicate")) {
-            reply.append("### Distributed Idempotency & Deduplication Engine\n\n")
+            reply.append("### Database-Enforced Submission Deduplication\n\n")
                     .append("**Single-Job Ingestion (`POST /api/v1/jobs`):**\n\n")
                     .append("```bash\n")
                     .append("curl -X POST http://localhost:8080/api/v1/jobs \\\n")
@@ -443,7 +445,7 @@ public class AssistantService {
                     .append("    \"payload\": \"{\\\"amount\\\": 5000}\"\n")
                     .append("  }'\n")
                     .append("```\n\n")
-                    .append("**Behavior:** Re-submitting the same `idempotencyKey` returns the existing job with zero duplicate execution.");
+                    .append("**Behavior:** Re-submitting the same `idempotencyKey` returns the existing job instead of creating a second job row. Crash recovery may still retry its handler.");
         } else if (msg.contains("dag") || msg.contains("pipeline") || msg.contains("workflow") || msg.contains("dependency")) {
             reply.append("### Directed Acyclic Graph (DAG) Pipeline Orchestration\n\n")
                     .append("- **Prerequisite Declaration:** Tasks declare `\"dependsOnJobId\": \"<parent-uuid>\"` in payload.\n")
@@ -468,18 +470,18 @@ public class AssistantService {
     }
 
     // -------------------------------------------------------------
-    // PERSONA 4: AUDITOR / NOVICE (Audit Trails, SLA Verification & Analogies)
+    // PERSONA 4: AUDITOR / NOVICE (Operational History, Metrics & Analogies)
     // -------------------------------------------------------------
     private ChatResponse handleAuditorQuery(String msg, Map<String, Object> snapshot, String requestedPersona) {
         StringBuilder reply = new StringBuilder();
         List<ChatAction> actions = new ArrayList<>();
 
         if ("AUDITOR".equalsIgnoreCase(requestedPersona) || msg.contains("audit") || msg.contains("sla") || msg.contains("compliance") || msg.contains("immutable")) {
-            reply.append("### TaskForge Audit & Compliance Copilot (Audit Mode)\n\n")
-                    .append("**Data Integrity & Forensic Audit Specification:**\n\n")
-                    .append("- **Immutable Attempt Logs (`job_attempts`):** Every execution attempt records worker ID, start timestamp, end timestamp, duration, and terminal outcome.\n")
-                    .append("- **Event Chain Integrity (`job_events`):** Monotonically ordered lifecycle events (`JOB_SUBMITTED` -> `JOB_STARTED` -> `JOB_SUCCEEDED` / `JOB_FAILED`).\n")
-                    .append("- **Optimistic Concurrency Lock:** Enforced via Hibernate `@Version` to guarantee zero lost updates or conflicting state transitions across concurrent worker threads.\n")
+            reply.append("### TaskForge Audit & Operations View\n\n")
+                    .append("**Operational Audit Records:**\n\n")
+                    .append("- **Attempt History (`job_attempts`):** Each attempt records worker ID, start timestamp, end timestamp, duration, and outcome. The active attempt row is updated at completion.\n")
+                    .append("- **Lifecycle Events (`job_events`):** Job transitions are stored as timestamped events for operational tracing. These records are not tamper-evident and can be removed by purge or reset operations.\n")
+                    .append("- **Optimistic Concurrency Control:** Hibernate `@Version` detects conflicting updates and prevents silent lost updates; a conflicting operation may need to be retried.\n")
                     .append("- **Audit Snapshot:**\n")
                     .append("  - Succeeded Transactions: **").append(snapshot.get("succeededJobs")).append("**\n")
                     .append("  - Quarantined (DLQ): **").append(snapshot.get("failedJobs")).append("**\n")
@@ -499,8 +501,7 @@ public class AssistantService {
             int total = (int) snapshot.get("totalWorkers");
             long failed = (long) snapshot.get("failedJobs");
 
-            reply.append("### Simple Status Check\n\n")
-                    .append("Everything is working great!\n\n")
+            reply.append("### Current Engine Snapshot\n\n")
                     .append("- **Chefs working:** ").append(busy).append(" of ").append(total).append(" chefs are currently busy.\n")
                     .append("- **Orders in line:** ").append(snapshot.get("queueSize")).append(" waiting.\n")
                     .append("- **Completed meals:** ").append(snapshot.get("succeededJobs")).append(" tasks finished successfully.\n");
@@ -510,12 +511,12 @@ public class AssistantService {
                 actions.add(new ChatAction("REPLAY_DLQ", "Re-cook Failed Tasks", "Replay failed jobs", "/api/v1/jobs/dlq/replay", "POST"));
             }
         } else {
-            reply.append("### TaskForge Audit & Compliance Guide\n\n")
-                    .append("System integrity is operating under normal SLA parameters.\n\n")
+            reply.append("### TaskForge Operations History Guide\n\n")
+                    .append("The engine is available for operational status and history queries.\n\n")
                     .append("You can query:\n")
-                    .append("- *\"Show immutable audit trail invariants\"*\n")
-                    .append("- *\"Verify SLA and state machine transitions\"*\n")
-                    .append("- *\"Is the cluster healthy right now?\"*");
+                    .append("- *\"Review lifecycle event and attempt history\"*\n")
+                    .append("- *\"Review success metrics and state machine transitions\"*\n")
+                    .append("- *\"Is the engine running right now?\"*");
             actions.add(new ChatAction("SUBMIT_SAMPLE", "Run a 5-Job Test", "Launch sample jobs", "/api/v1/jobs/batch", "POST"));
         }
 

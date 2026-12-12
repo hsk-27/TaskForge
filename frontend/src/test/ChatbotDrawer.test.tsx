@@ -32,9 +32,9 @@ describe('ChatbotDrawer', () => {
 
     expect(screen.getByText('TaskForge Ops Copilot')).toBeInTheDocument();
     expect(screen.getByText('SRE Triage')).toBeInTheDocument();
-    expect(screen.getByText('Cluster Ops')).toBeInTheDocument();
+    expect(screen.getByText('Engine Ops')).toBeInTheDocument();
     expect(screen.getByText('API & SDK')).toBeInTheDocument();
-    expect(screen.getByText('Audit & SLA')).toBeInTheDocument();
+    expect(screen.getByText('Audit & History')).toBeInTheDocument();
 
     await waitFor(() => {
       expect(screen.getByText(/Analyze producer-consumer/i)).toBeInTheDocument();
@@ -66,7 +66,7 @@ describe('ChatbotDrawer', () => {
 
     render(<ChatbotDrawer isOpen={true} onClose={vi.fn()} />);
 
-    const input = screen.getByPlaceholderText(/Query cluster state/i);
+    const input = screen.getByPlaceholderText(/Query engine state/i);
     fireEvent.change(input, { target: { value: 'Explain JobQueue' } });
     fireEvent.submit(input.closest('form')!);
 
@@ -111,8 +111,8 @@ describe('ChatbotDrawer', () => {
       />
     );
 
-    const input = screen.getByPlaceholderText(/Query cluster state/i);
-    fireEvent.change(input, { target: { value: 'Show cluster health' } });
+    const input = screen.getByPlaceholderText(/Query engine state/i);
+    fireEvent.change(input, { target: { value: 'Show engine health' } });
     fireEvent.submit(input.closest('form')!);
 
     const actionPill = await screen.findByRole('button', { name: /Dispatch 5 Jobs/i });
@@ -155,7 +155,7 @@ describe('ChatbotDrawer', () => {
     try {
       render(<ChatbotDrawer isOpen={true} onClose={vi.fn()} />);
 
-      const input = screen.getByPlaceholderText(/Query cluster state/i);
+      const input = screen.getByPlaceholderText(/Query engine state/i);
       fireEvent.change(input, { target: { value: 'Show API' } });
       fireEvent.submit(input.closest('form')!);
 

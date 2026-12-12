@@ -186,7 +186,7 @@ export const CreateJobModal: React.FC<CreateJobModalProps> = ({
               placeholder="e.g. order-settle-txn-982314"
               className="w-full px-3 py-1.5 bg-[#08090a] border border-white/[0.08] rounded-md text-zinc-100 font-mono text-xs focus:outline-none focus:border-indigo-500 transition-colors"
             />
-            <span className="text-[10px] text-zinc-500 mt-0.5 block">Guarantees exactly-once ingestion; duplicate requests return existing task</span>
+            <span className="text-[10px] text-zinc-500 mt-0.5 block">Repeated submissions with this key return the existing job; handler retries can still occur</span>
           </div>
 
           <div>

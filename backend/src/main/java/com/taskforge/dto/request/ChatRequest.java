@@ -7,9 +7,9 @@ import jakarta.validation.constraints.NotBlank;
  *
  * @param message The user's query or command
  * @param persona The user persona / mode: "SRE" (Root cause analysis & incident triage),
- *                "OPERATOR" (Fleet health diagnostics & cluster actions),
+ *                "OPERATOR" (Worker and queue operations),
  *                "DEVELOPER" (REST API, curl & SDK integration),
- *                or "AUDITOR" (SLA latency, compliance & transaction boundaries)
+ *                or "AUDITOR" (Operational history, metrics & transaction boundaries)
  * @param actionId Optional directive ID to execute directly (e.g. "REPLAY_DLQ", "SUBMIT_SAMPLE", "CANCEL_PENDING")
  */
 public record ChatRequest(

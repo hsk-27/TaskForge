@@ -70,14 +70,14 @@ class AssistantControllerIntegrationTest {
 
     @Test
     void testChatOperatorPersonaHealthQuery() throws Exception {
-        ChatRequest request = new ChatRequest("Show cluster health and load", "OPERATOR", null);
+        ChatRequest request = new ChatRequest("Show engine status and load", "OPERATOR", null);
 
         mockMvc.perform(post("/api/v1/assistant/chat")
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(objectMapper.writeValueAsString(request)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.persona", is("OPERATOR")))
-                .andExpect(jsonPath("$.reply", containsString("Cluster Telemetry & Health Audit")))
+                .andExpect(jsonPath("$.reply", containsString("Engine Status & Metrics")))
                 .andExpect(jsonPath("$.systemSnapshot.queueCapacity", notNullValue()));
     }
 

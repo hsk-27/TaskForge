@@ -18,7 +18,7 @@ import java.util.List;
 
 @RestController
 @RequestMapping("/api/v1/assistant")
-@Tag(name = "Assistant", description = "TaskForge Ops Copilot for SRE triage, cluster operations, and developer API queries")
+@Tag(name = "Assistant", description = "TaskForge offline operations assistant for SRE triage, engine controls, and developer API queries")
 public class AssistantController {
 
     private final AssistantService assistantService;
@@ -44,18 +44,18 @@ public class AssistantController {
                     "Triage Dead Letter Queue (DLQ) and root cause errors",
                     "Audit two-phase transaction boundaries and connection pool safety",
                     "Inspect exponential backoff retry jitter formula",
-                    "Verify startup crash recovery and interrupted job guarantees"
+                    "Review startup recovery and its at-least-once execution behavior"
             );
             case "OPERATOR" -> List.of(
-                    "Show cluster health and worker pool load",
+                    "Show engine status and worker pool load",
                     "Show Dead Letter Queue (DLQ) errors",
                     "Replay all failed jobs in DLQ",
                     "Cancel all pending queued tasks",
                     "Dispatch 5-job smoke test"
             );
             case "AUDITOR", "NOVICE" -> List.of(
-                    "Show immutable audit trail invariants",
-                    "Verify SLA and state machine transitions",
+                    "Review lifecycle event and attempt history",
+                    "Review success metrics and state machine transitions",
                     "Is the system healthy right now?",
                     "What happens when a task fails?"
             );

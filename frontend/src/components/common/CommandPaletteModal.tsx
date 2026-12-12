@@ -129,7 +129,7 @@ export const CommandPaletteModal: React.FC<CommandPaletteModalProps> = ({
       category: 'OPERATIONS',
       name: 'Replay Dead Letter Queue',
       syntax: '/replay-dlq',
-      description: 'Reset all permanently failed jobs and requeue for immediate retry',
+      description: 'Requeue failed jobs while retaining their attempt history and counters',
       icon: RotateCcw,
       action: onReplayDlq,
     },

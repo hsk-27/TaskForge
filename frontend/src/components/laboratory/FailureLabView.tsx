@@ -245,7 +245,7 @@ export const FailureLabView: React.FC<FailureLabViewProps> = ({
           </button>
         </div>
 
-        {/* Scenario 5: Distributed Deduplication */}
+        {/* Scenario 5: Database-Enforced Deduplication */}
         <div className="p-4 bg-[#121316] border border-white/[0.08] rounded-lg shadow-sm flex flex-col justify-between hover:border-white/[0.15] transition-colors">
           <div>
             <div className="text-[11px] text-emerald-400 font-mono mb-1">Scenario 5</div>

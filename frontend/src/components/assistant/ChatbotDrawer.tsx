@@ -35,7 +35,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
     {
       id: 'welcome',
       sender: 'assistant',
-      text: "### TaskForge Ops Copilot (Production SRE Assistant)\n\nI am your cluster operations and reliability assistant. Select an operational mode above:\n- 🛡️ **SRE Triage:** Root-cause diagnostics, Dead Letter Queue (DLQ) forensics, and error budgets.\n- ⚡ **Cluster Ops:** Worker fleet scaling, queue backpressure management, and remediation actions.\n- 💻 **API & SDK:** Endpoint contracts, JSON payload schemas, and cURL snippets.\n- 📋 **Audit & SLA:** Immutable execution attempts, transaction isolation, and event audit trails.\n\nQuery cluster health, triage failures, or execute remediation actions below.",
+      text: "### TaskForge Ops Copilot (Offline Rule-Based Assistant)\n\nI am the local operations and reliability assistant. Responses use built-in intent rules and live TaskForge telemetry. Select an operational mode above:\n- 🛡️ **SRE Triage:** Root-cause diagnostics and Dead Letter Queue (DLQ) summaries.\n- ⚡ **Engine Ops:** Worker fleet scaling, queue backpressure management, and remediation actions.\n- 💻 **API & SDK:** Endpoint contracts, JSON payload schemas, and cURL snippets.\n- 📋 **Audit & History:** Attempt history, transaction boundaries, and lifecycle event records.\n\nQuery engine health, review failures, or execute remediation actions below.",
       persona: 'SRE',
       timestamp: new Date(),
     },
@@ -345,7 +345,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                   ONLINE
                 </span>
               </div>
-              <p className="text-[11px] text-zinc-500">Cluster SRE &amp; Reliability Copilot</p>
+              <p className="text-[11px] text-zinc-500">Local Operations Assistant</p>
             </div>
           </div>
 
@@ -393,10 +393,10 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                   ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/40 shadow-sm'
                   : 'bg-[#08090a] text-zinc-400 border-white/[0.06] hover:text-zinc-200 hover:bg-zinc-900'
               }`}
-              title="Cluster Operations & Remediations"
+              title="Engine Operations & Remediations"
             >
               <Wrench className="w-3.5 h-3.5 mb-1 text-amber-400" />
-              <span>Cluster Ops</span>
+              <span>Engine Ops</span>
             </button>
 
             <button
@@ -419,10 +419,10 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
                   ? 'bg-indigo-600/20 text-indigo-300 border-indigo-500/40 shadow-sm'
                   : 'bg-[#08090a] text-zinc-400 border-white/[0.06] hover:text-zinc-200 hover:bg-zinc-900'
               }`}
-              title="Forensic Audit Trails & SLA Compliance"
+              title="Attempt History & Lifecycle Events"
             >
               <FileCheck className="w-3.5 h-3.5 mb-1 text-emerald-400" />
-              <span>Audit &amp; SLA</span>
+              <span>Audit &amp; History</span>
             </button>
           </div>
         </div>
@@ -488,7 +488,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
           {loading && (
             <div className="flex items-center gap-2 p-3 bg-[#141518] border border-white/[0.06] rounded-lg text-xs text-zinc-400 w-fit">
               <Sparkles className="w-3.5 h-3.5 text-indigo-400 animate-spin" />
-              <span>Querying cluster telemetry &amp; generating forensic directive...</span>
+              <span>Querying engine telemetry...</span>
             </div>
           )}
 
@@ -519,7 +519,7 @@ export const ChatbotDrawer: React.FC<ChatbotDrawerProps> = ({
             value={inputText}
             onChange={(e) => setInputText(e.target.value)}
             disabled={loading}
-            placeholder="Query cluster state, triage failures, or generate cURL snippets..."
+            placeholder="Query engine state, triage failures, or generate cURL snippets..."
             className="flex-1 px-3 py-2 bg-[#141518] border border-white/[0.08] rounded-md text-xs text-zinc-100 placeholder-zinc-500 focus:outline-none focus:border-indigo-500 transition-colors font-sans"
           />
           <button
